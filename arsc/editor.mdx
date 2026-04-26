@@ -1,0 +1,188 @@
+---
+title: "ArscEditor: Finding and Updating ARSC String Resources"
+description: "Use ArscEditor to find string resources by value, update entries by resource ID, replace strings globally in the pool, and enumerate resources by type."
+---
+
+`ArscEditor` is the high-level API for common ARSC modifications. It wraps a `ResourceTable` (obtained from `ArscReader`) and provides methods for locating string resources by value, reading their current content, updating them by resource ID, and enumerating all resources of a given type. For writes that affect a single resource `ArscEditor` targets individual entries; for bulk text substitutions it can operate directly on the global string pool. The class is in the `ArscLib` namespace.
+
+## Creating an editor
+
+Pass a `ResourceTable` to the constructor. Use `ArscReader` to obtain one:
+
+```csharp
+using ArscLib;
+
+byte[] bytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(bytes);
+
+var editor = new ArscEditor(table);
+```
+
+The `Table` property gives you direct access to the underlying model if you need to work below the editor's abstraction:
+
+```csharp
+ResourceTable table = editor.Table;
+```
+
+## Finding strings by value
+
+`FindStringsByValue` searches all string-type entries in the table and returns the resource IDs of every entry whose resolved value matches `searchValue` exactly (ordinal comparison):
+
+```csharp
+IEnumerable<uint> ids = editor.FindStringsByValue("Submit");
+
+foreach (uint id in ids)
+{
+    var (packageId, typeId, entryId) = ArscEditor.SplitResId(id);
+    Console.WriteLine($"0x{id:X8}  pkg={packageId:X2} type={typeId:X2} entry={entryId:X4}");
+}
+```
+
+Pass a package name to restrict the search to one package:
+
+```csharp
+IEnumerable<uint> ids = editor.FindStringsByValue("Submit", packageName: "com.example.app");
+```
+
+## Reading a string value
+
+`GetStringValue` returns the resolved string for the first matching configuration of a resource, or `null` if the resource does not exist or is not a `String`-typed value:
+
+```csharp
+string? value = editor.GetStringValue(0x7F0B0012);
+Console.WriteLine(value ?? "(not found)");
+```
+
+## Updating a string value
+
+`SetStringValue` updates the `Data` field of every matching entry to point to a new (or existing) index in the global string pool. It returns the number of entries that were updated:
+
+```csharp
+int updated = editor.SetStringValue(0x7F0B0012, "New Label");
+Console.WriteLine($"{updated} configuration(s) updated");
+```
+
+To update only a specific configuration, pass a `configQualifier` string. The qualifier is compared against `ResConfig.ToString()`, which returns values like `"en"`, `"en-rUS"`, `"fr-rFR"`, or `"(default)"`:
+
+```csharp
+// Update only the English (US) configuration
+int updated = editor.SetStringValue(0x7F0B0012, "New Label", configQualifier: "en-rUS");
+
+// Update only the default (unqualified) configuration
+int updated = editor.SetStringValue(0x7F0B0012, "New Label", configQualifier: "(default)");
+```
+
+<Note>
+If the string `newValue` is not already in the global pool, `SetStringValue` calls `StringPool.Intern` to add it and then updates every matching entry to reference the new index. Entries that do not have `DataType == ResValueType.String` are silently skipped.
+</Note>
+
+## Replacing strings globally in the pool
+
+`ReplaceInGlobalPool` rewrites a string directly in `ResourceTable.GlobalStringPool.Strings`. Because multiple resources can share a pool index, this single call patches every resource that references `oldValue`:
+
+```csharp
+int poolIndex = editor.ReplaceInGlobalPool("Old Company Name", "New Company Name");
+Console.WriteLine($"Replaced at pool index {poolIndex}");
+```
+
+<Warning>
+`ReplaceInGlobalPool` throws `KeyNotFoundException` if `oldValue` is not present in the global pool. Call `editor.Table.GlobalStringPool.IndexOf(oldValue)` first if you need to check existence before replacing.
+</Warning>
+
+The distinction between `SetStringValue` and `ReplaceInGlobalPool` matters when multiple resources share the same pool slot. `SetStringValue` points one resource at a new slot (leaving others untouched), while `ReplaceInGlobalPool` mutates the shared slot itself and therefore affects every resource that references it.
+
+## Enumerating all string resources
+
+`EnumerateStrings` yields a tuple for every non-null string entry across all configurations and packages:
+
+```csharp
+foreach (var (resId, keyName, configQualifier, value) in editor.EnumerateStrings())
+{
+    Console.WriteLine($"0x{resId:X8}  [{configQualifier}]  {keyName} = {value}");
+}
+```
+
+Restrict to one package by name:
+
+```csharp
+foreach (var (resId, keyName, qualifier, value) in editor.EnumerateStrings("com.example.app"))
+{
+    // only entries from the named package
+}
+```
+
+The `configQualifier` field in each tuple is the output of `ResConfig.ToString()` — for example `"en"`, `"en-rUS"`, or `"(default)"`.
+
+## Enumerating resources by type
+
+`EnumerateType` yields all non-null entries for a given resource type name. Use it to inspect `"layout"`, `"drawable"`, `"color"`, `"attr"`, or any other type defined in the table:
+
+```csharp
+foreach (var (resId, keyName, config, entry) in editor.EnumerateType("layout"))
+{
+    Console.WriteLine($"0x{resId:X8}  {keyName}  [{config.Config}]");
+}
+```
+
+Restrict to one package:
+
+```csharp
+foreach (var (resId, keyName, config, entry) in editor.EnumerateType("drawable", "com.example.app"))
+{
+    // drawable resources from the named package only
+}
+```
+
+The `entry` field is a `ResourceEntry`. For non-complex entries, `entry.Value` holds the `ResValue`; for complex (bag/map) entries, `entry.MapEntries` holds the key-value pairs.
+
+## Static resource ID helpers
+
+`ArscEditor` exposes two static methods for packing and unpacking resource IDs:
+
+```csharp
+// Pack components into a 32-bit resource ID
+uint resId = ArscEditor.MakeResId(packageId: 0x7F, typeId: 0x04, entryId: 0x0002);
+
+// Unpack a resource ID into its components
+var (packageId, typeId, entryId) = ArscEditor.SplitResId(0x7F040002);
+// packageId == 0x7F, typeId == 0x04, entryId == 0x0002
+```
+
+## Complete example: find and replace a string
+
+```csharp
+using ArscLib;
+
+byte[] bytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(bytes);
+var editor = new ArscEditor(table);
+
+// Find every resource whose current value is "Hello World"
+foreach (uint id in editor.FindStringsByValue("Hello World"))
+{
+    // Replace the value in that specific resource across all configurations
+    int count = editor.SetStringValue(id, "Hello Slothful");
+    Console.WriteLine($"0x{id:X8}: updated {count} configuration(s)");
+}
+
+// Serialize the modified table back to bytes
+byte[] output = ArscWriter.Write(table);
+File.WriteAllBytes("resources_modified.arsc", output);
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ARSC overview" icon="table" href="/arsc/overview">
+    Resource ID structure and the ArscLib namespace at a glance
+  </Card>
+  <Card title="Reading and writing" icon="arrows-rotate" href="/arsc/reading-writing">
+    Load and serialize a ResourceTable with ArscReader and ArscWriter
+  </Card>
+  <Card title="Resource model" icon="sitemap" href="/arsc/resource-model">
+    Explore ResourceEntry, ResValue, and the rest of the object graph
+  </Card>
+  <Card title="API reference" icon="code" href="/api/arsc-editor">
+    Complete ArscEditor method signatures and parameter descriptions
+  </Card>
+</CardGroup>

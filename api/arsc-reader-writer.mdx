@@ -1,0 +1,157 @@
+---
+title: "ArscReader and ArscWriter — Slothful ARSC API"
+description: "Parse Android .arsc resource tables from byte arrays or streams, and serialize modified ResourceTable objects back to binary with full round-trip fidelity."
+---
+
+`ArscReader` and `ArscWriter` are the entry points for all binary I/O with Android resource tables. Both classes expose only static methods — you never instantiate them directly. `ArscReader` handles both UTF-8 and UTF-16 string pools transparently, and `ArscWriter` preserves unknown config bytes verbatim when `ResConfig.RawBytes` is set, ensuring that fields Slothful does not model are not corrupted on output.
+
+<Note>
+Both classes require a **seekable** stream. Pass a `MemoryStream` or a `FileStream` opened with `FileAccess.ReadWrite`. Non-seekable streams (e.g. network streams) will throw an `ArgumentException`.
+</Note>
+
+---
+
+## ArscReader
+
+**Namespace:** `ArscLib`
+
+Reads an Android `.arsc` resource table and returns a fully populated `ResourceTable` object.
+
+### `Read(byte[])`
+
+Parses an `.arsc` file from a byte array. Internally wraps the array in a `MemoryStream` and delegates to `Read(Stream)`.
+
+<ParamField path="data" type="byte[]" required>
+  The raw bytes of the `.arsc` file.
+</ParamField>
+
+<ResponseField name="returns" type="ResourceTable">
+  A populated resource table containing all packages, types, configurations, and entries.
+</ResponseField>
+
+```csharp
+byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(arscBytes);
+```
+
+---
+
+### `Read(Stream)`
+
+Parses an `.arsc` file from a seekable stream. The stream is not closed or disposed after reading — `leaveOpen: true` is passed to the internal `BinaryReader`.
+
+<ParamField path="stream" type="Stream" required>
+  A seekable stream positioned at the start of the `.arsc` data. Throws `ArgumentException` if `stream.CanSeek` is `false`.
+</ParamField>
+
+<ResponseField name="returns" type="ResourceTable">
+  A populated resource table.
+</ResponseField>
+
+```csharp
+using FileStream fs = File.OpenRead("resources.arsc");
+ResourceTable table = ArscReader.Read(fs);
+```
+
+---
+
+## ArscWriter
+
+**Namespace:** `ArscLib`
+
+Serializes a `ResourceTable` back to binary `.arsc` format.
+
+### `Write(ResourceTable)`
+
+Serializes the resource table to a new byte array.
+
+<ParamField path="table" type="ResourceTable" required>
+  The resource table to serialize. Must not be null.
+</ParamField>
+
+<ResponseField name="returns" type="byte[]">
+  The fully encoded `.arsc` binary data.
+</ResponseField>
+
+```csharp
+byte[] output = ArscWriter.Write(table);
+File.WriteAllBytes("resources.arsc", output);
+```
+
+---
+
+### `Write(ResourceTable, Stream)`
+
+Serializes the resource table into an existing seekable stream. The stream is not closed after writing.
+
+<ParamField path="table" type="ResourceTable" required>
+  The resource table to serialize. Must not be null.
+</ParamField>
+
+<ParamField path="stream" type="Stream" required>
+  A seekable, writable stream. Throws `ArgumentException` if `stream.CanSeek` is `false`.
+</ParamField>
+
+```csharp
+using MemoryStream ms = new();
+ArscWriter.Write(table, ms);
+byte[] output = ms.ToArray();
+```
+
+---
+
+## Round-trip fidelity
+
+When `ArscReader` parses a `ResConfig`, it captures the original config block bytes in `ResConfig.RawBytes`. `ArscWriter` checks this property before writing: if it is non-null, it writes those bytes verbatim (preceded by the `Size` field). This preserves Android version-specific config fields that Slothful does not model explicitly, such as screen layout, color mode, and grammar information introduced in newer API levels.
+
+<Tip>
+If you construct a `ResConfig` from scratch rather than reading it from a file, leave `RawBytes` as `null`. The writer will produce a standard 32-byte minimal config block.
+</Tip>
+
+---
+
+## Full read → modify → write example
+
+The following example reads an APK's `resources.arsc` entry, changes a string value using `ArscEditor`, and writes the result back.
+
+```csharp
+using ArscLib;
+using ArscLib.Models;
+
+// 1. Read
+byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(arscBytes);
+
+// 2. Modify using ArscEditor
+var editor = new ArscEditor(table);
+
+// Find all string resources with the value "Hello, world!"
+foreach (uint resId in editor.FindStringsByValue("Hello, world!"))
+{
+    // Update every configuration of that resource
+    editor.SetStringValue(resId, "Hello, Slothful!");
+}
+
+// 3. Write
+byte[] output = ArscWriter.Write(table);
+File.WriteAllBytes("resources.arsc", output);
+```
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ArscEditor" icon="pen-to-square" href="/api/arsc-editor">
+    High-level API for finding and modifying string resources.
+  </Card>
+  <Card title="ResourceTable model" icon="table" href="/api/resource-table">
+    The in-memory model returned by ArscReader.
+  </Card>
+  <Card title="ResConfig and ResValue" icon="sliders" href="/api/res-config">
+    Configuration qualifiers and typed resource values.
+  </Card>
+  <Card title="ARSC reading and writing guide" icon="book-open" href="/arsc/reading-writing">
+    Conceptual overview of the ARSC I/O pipeline.
+  </Card>
+</CardGroup>

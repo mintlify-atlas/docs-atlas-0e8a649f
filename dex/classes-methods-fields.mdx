@@ -1,0 +1,219 @@
+---
+title: "Working with DEX classes, methods, and fields"
+description: "Find, add, remove, and rename classes. Enumerate and modify methods, fields, and string literals using DexClass, DexMethod, and DexField."
+---
+
+Once you have a `DexFile` in memory, Slothful gives you a set of high-level methods for searching across all classes, mutating individual definitions, and managing cross-references. This page covers the full surface of `DexFile`, `DexClass`, `DexMethod`, and `DexField`.
+
+## Finding classes
+
+`DexFile.FindClass` accepts either a JVM descriptor (`"Lcom/example/Foo;"`) or a dotted class name (`"com.example.Foo"`). It converts dotted names to descriptor form automatically before searching, so both styles return the same result.
+
+```csharp
+// Using a JVM descriptor
+DexClass? cls = dex.FindClass("Lcom/example/MainActivity;");
+
+// Using a dotted class name — equivalent
+DexClass? cls2 = dex.FindClass("com.example.MainActivity");
+```
+
+`FindClass` returns `null` when no class matches. The search is case-sensitive and uses ordinal comparison.
+
+## Finding methods and fields across all classes
+
+Use `FindMethods` and `FindFields` to search by name across every class in the file. Both return sequences of tuples so you know which class each result belongs to.
+
+```csharp
+// Find all methods named "onCreate"
+foreach ((DexClass cls, DexMethod method) in dex.FindMethods("onCreate"))
+{
+    Console.WriteLine($"{cls.ClassName}.{method.Name}{method.Proto.ToSignature()}");
+}
+
+// Find all fields named "TAG"
+foreach ((DexClass cls, DexField field) in dex.FindFields("TAG"))
+{
+    Console.WriteLine($"{cls.ClassName}.{field.Name} : {field.Type.Descriptor}");
+}
+```
+
+## Enumerating all string literals
+
+`AllStringLiterals()` returns every unique string value present in the string pool. This is useful for auditing or searching for specific constants without iterating bytecode manually.
+
+```csharp
+foreach (string literal in dex.AllStringLiterals())
+    Console.WriteLine(literal);
+```
+
+## Adding and removing classes
+
+### Adding a class
+
+`AddClass` creates a new `DexClass`, appends it to `Classes`, and returns it so you can immediately attach methods and fields.
+
+```csharp
+DexClass newClass = dex.AddClass(
+    "Lcom/example/Helper;",
+    AccessFlags.Public,
+    superClass: "Ljava/lang/Object;");  // default when omitted
+```
+
+<ParamField path="descriptor" type="string" required>
+  A JVM class descriptor in the form `Lcom/example/ClassName;`. Must start with `L` and end with `;`.
+</ParamField>
+<ParamField path="flags" type="AccessFlags" default="AccessFlags.Public">
+  Bitwise combination of `AccessFlags` values.
+</ParamField>
+<ParamField path="superClass" type="string?" default="Ljava/lang/Object;">
+  JVM descriptor of the superclass. Pass `null` only for `java.lang.Object` itself.
+</ParamField>
+
+### Removing a class
+
+`RemoveClass` finds the class by descriptor (or dotted name) and removes it from `Classes`. Returns `true` if a class was found and removed.
+
+```csharp
+bool removed = dex.RemoveClass("Lcom/example/DebugHelper;");
+```
+
+### Renaming a class
+
+`RenameClass` updates the class's own type descriptor and scans every other class in the file to update references in `SuperClass` and `Interfaces`. It throws `KeyNotFoundException` if the old descriptor does not exist, and `InvalidOperationException` if the new descriptor is already in use.
+
+```csharp
+dex.RenameClass(
+    "Lcom/example/OldName;",
+    "Lcom/example/NewName;");
+```
+
+<Note>
+`RenameClass` updates superclass and interface references but does not rewrite bytecode instructions that reference the old class by name (such as `new-instance` or `check-cast`). For full cross-reference renaming across bytecode, see the [renaming classes guide](/guides/renaming-classes).
+</Note>
+
+## The DexClass model
+
+`DexClass` exposes the full class definition:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `Type` | `DexType` | The class type descriptor, e.g. `"Lcom/example/Foo;"` |
+| `ClassName` | `string` | Dotted class name derived from `Type.ClassName` |
+| `AccessFlags` | `AccessFlags` | Class visibility and modifiers |
+| `SuperClass` | `DexType?` | Superclass descriptor (`null` for `java.lang.Object`) |
+| `Interfaces` | `List<DexType>` | Implemented interfaces |
+| `SourceFile` | `string?` | Original source file name, if present |
+| `StaticFields` | `List<DexField>` | Static field definitions |
+| `InstanceFields` | `List<DexField>` | Instance field definitions |
+| `DirectMethods` | `List<DexMethod>` | Static, private, and constructor methods |
+| `VirtualMethods` | `List<DexMethod>` | Overrideable instance methods |
+| `Annotations` | `List<DexAnnotation>` | Class-level annotations |
+
+### Class helper members
+
+```csharp
+// Iterates StaticFields then InstanceFields
+IEnumerable<DexField> allFields = cls.AllFields;
+
+// Iterates DirectMethods then VirtualMethods
+IEnumerable<DexMethod> allMethods = cls.AllMethods;
+
+// Find a single method or field by name (ordinal, case-sensitive)
+DexMethod? init = cls.FindMethod("<init>");
+DexField?  tag  = cls.FindField("TAG");
+
+// Add a method — automatically routed to DirectMethods or VirtualMethods
+// based on the method's access flags
+cls.AddMethod(method);
+
+// Add a field — automatically routed to StaticFields or InstanceFields
+cls.AddField(field);
+```
+
+## The DexMethod model
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `Name` | `string` | Method name |
+| `Proto` | `DexProto` | Return type and parameter types |
+| `AccessFlags` | `AccessFlags` | Method visibility and modifiers |
+| `Code` | `DexCode?` | Compiled method body (`null` for abstract/native) |
+| `Annotations` | `List<DexAnnotation>` | Method-level annotations |
+| `ParameterAnnotations` | `List<List<DexAnnotation>>` | Per-parameter annotation lists |
+
+Boolean convenience properties — `IsStatic`, `IsAbstract`, `IsNative`, `IsPublic`, `IsPrivate`, `IsConstructor` — are derived from `AccessFlags`.
+
+```csharp
+foreach (DexMethod m in cls.AllMethods)
+{
+    string sig = m.Proto.ToSignature(); // "(int, String) → void"
+    bool hasBody = m.Code is not null;
+    Console.WriteLine($"  {m.AccessFlags} {m.Name}{sig} — body: {hasBody}");
+}
+```
+
+## The DexField model
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `Name` | `string` | Field name |
+| `Type` | `DexType` | Field type descriptor |
+| `AccessFlags` | `AccessFlags` | Field visibility and modifiers |
+| `InitialValue` | `DexEncodedValue?` | Static field initializer (`null` for instance fields or uninitialized statics) |
+| `Annotations` | `List<DexAnnotation>` | Field-level annotations |
+
+Boolean convenience properties — `IsStatic`, `IsPublic`, `IsPrivate`, `IsFinal` — are derived from `AccessFlags`.
+
+```csharp
+foreach (DexField f in cls.AllFields)
+    Console.WriteLine($"  {f.AccessFlags} {f.Type.ClassName} {f.Name}");
+```
+
+## AccessFlags enum
+
+`AccessFlags` is a `[Flags]` enum used on classes, methods, and fields.
+
+| Member | Value | Applicable to |
+|--------|-------|--------------|
+| `None` | `0x0000` | all |
+| `Public` | `0x0001` | all |
+| `Private` | `0x0002` | all |
+| `Protected` | `0x0004` | all |
+| `Static` | `0x0008` | methods, fields |
+| `Final` | `0x0010` | all |
+| `Synchronized` | `0x0020` | methods |
+| `Volatile` | `0x0040` | fields |
+| `Transient` | `0x0080` | fields |
+| `Varargs` | `0x0080` | methods |
+| `Native` | `0x0100` | methods |
+| `Interface` | `0x0200` | classes |
+| `Abstract` | `0x0400` | classes, methods |
+| `Strict` | `0x0800` | methods |
+| `Synthetic` | `0x1000` | all |
+| `Annotation` | `0x2000` | classes |
+| `Enum` | `0x4000` | classes, fields |
+| `Constructor` | `0x10000` | methods |
+| `DeclaredSynchronized` | `0x20000` | methods |
+
+Flags can be combined with the bitwise OR operator:
+
+```csharp
+var flags = AccessFlags.Public | AccessFlags.Static | AccessFlags.Final;
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DEX overview" icon="file-code" href="/dex/overview">
+    The full DexFile object model
+  </Card>
+  <Card title="Bytecode" icon="microchip" href="/dex/bytecode">
+    Inspect and modify method bodies with DexCode
+  </Card>
+  <Card title="Builder" icon="hammer" href="/dex/builder">
+    Create classes and methods using the fluent builder API
+  </Card>
+  <Card title="Guide: renaming classes" icon="tag" href="/guides/renaming-classes">
+    End-to-end class renaming across an APK
+  </Card>
+</CardGroup>

@@ -1,0 +1,260 @@
+---
+title: "DexClass, DexType, AccessFlags — Slothful DEX API"
+description: "Reference for DexClass properties, field and method routing helpers, the DexType descriptor model, and the AccessFlags enum used across the DEX API."
+---
+
+`DexClass` represents a single class definition inside a DEX file. It holds the class's type descriptor, access flags, superclass, interfaces, fields, methods, and annotations. The DEX format separates methods into two lists — direct and virtual — and fields into static and instance lists; `DexClass` exposes both the raw lists and convenience helpers that abstract that split away.
+
+## DexClass
+
+Namespace: `DexLib.Models`
+
+### Properties
+
+<ResponseField name="Type" type="DexType">
+  The class's JVM type descriptor, e.g. `Lcom/example/Foo;`. Use `Type.ClassName` for a human-readable dotted name.
+</ResponseField>
+
+<ResponseField name="AccessFlags" type="AccessFlags">
+  Bit-field of access and modifier flags. See the [AccessFlags enum](#accessflags-enum) section below.
+</ResponseField>
+
+<ResponseField name="SuperClass" type="DexType?">
+  The superclass type descriptor. This is `null` only for `java.lang.Object` itself; every other class has a non-null superclass.
+</ResponseField>
+
+<ResponseField name="Interfaces" type="List&lt;DexType&gt;">
+  Interfaces implemented by this class. Empty list if none.
+</ResponseField>
+
+<ResponseField name="SourceFile" type="string?">
+  The source file name as recorded in the DEX debug info, e.g. `"Foo.java"`. May be `null` if the class was compiled without debug info or if the attribute was stripped.
+</ResponseField>
+
+<ResponseField name="InstanceFields" type="List&lt;DexField&gt;">
+  Non-static fields. Do not add static fields to this list directly; use `AddField` instead so routing is handled correctly.
+</ResponseField>
+
+<ResponseField name="StaticFields" type="List&lt;DexField&gt;">
+  Static fields. Do not add instance fields to this list directly; use `AddField` instead.
+</ResponseField>
+
+<ResponseField name="DirectMethods" type="List&lt;DexMethod&gt;">
+  Static methods, private methods, and constructors. The DEX format requires these to be sorted by method index, which is handled for you when you use `AddMethod`.
+</ResponseField>
+
+<ResponseField name="VirtualMethods" type="List&lt;DexMethod&gt;">
+  Overrideable instance methods — everything that is not static, private, or a constructor.
+</ResponseField>
+
+<ResponseField name="Annotations" type="List&lt;DexAnnotation&gt;">
+  Class-level annotations.
+</ResponseField>
+
+### Computed helpers
+
+<ResponseField name="ClassName" type="string">
+  Human-readable dotted class name derived from `Type.ClassName`. For example, the descriptor `Lcom/example/Foo;` yields `"com.example.Foo"`.
+</ResponseField>
+
+<ResponseField name="AllFields" type="IEnumerable&lt;DexField&gt;">
+  Concatenation of `StaticFields` followed by `InstanceFields`. Convenient for searching without caring about the split.
+</ResponseField>
+
+<ResponseField name="AllMethods" type="IEnumerable&lt;DexMethod&gt;">
+  Concatenation of `DirectMethods` followed by `VirtualMethods`.
+</ResponseField>
+
+### Methods
+
+#### `FindMethod(string name)`
+
+Searches `AllMethods` for the first method with the given name using ordinal comparison.
+
+<ParamField path="name" type="string" required>
+  Unqualified method name, e.g. `"onCreate"`. Must not be null or whitespace.
+</ParamField>
+
+<ResponseField name="returns" type="DexMethod?">
+  The first matching `DexMethod`, or `null`.
+</ResponseField>
+
+```csharp
+DexMethod? init = cls.FindMethod("<init>");
+```
+
+---
+
+#### `FindField(string name)`
+
+Searches `AllFields` for the first field with the given name.
+
+<ParamField path="name" type="string" required>
+  Unqualified field name. Must not be null or whitespace.
+</ParamField>
+
+<ResponseField name="returns" type="DexField?">
+  The first matching `DexField`, or `null`.
+</ResponseField>
+
+```csharp
+DexField? tag = cls.FindField("TAG");
+```
+
+---
+
+#### `AddMethod(DexMethod method)`
+
+Routes a method to `DirectMethods` or `VirtualMethods` based on its access flags. A method is added to `DirectMethods` if it is static, private, or has the `Constructor` flag set; otherwise it goes to `VirtualMethods`.
+
+<ParamField path="method" type="DexMethod" required>
+  The method to add. Must not be null.
+</ParamField>
+
+```csharp
+var method = new DexMethod
+{
+    Name = "greet",
+    AccessFlags = AccessFlags.Public,
+    Proto = new DexProto { ReturnType = new DexType("V") },
+};
+cls.AddMethod(method);
+// method is now in cls.VirtualMethods
+```
+
+---
+
+#### `AddField(DexField field)`
+
+Routes a field to `StaticFields` or `InstanceFields` based on whether `AccessFlags.Static` is set.
+
+<ParamField path="field" type="DexField" required>
+  The field to add. Must not be null.
+</ParamField>
+
+```csharp
+var field = new DexField
+{
+    Name = "counter",
+    Type = new DexType("I"),
+    AccessFlags = AccessFlags.Private,
+};
+cls.AddField(field);
+// field is now in cls.InstanceFields
+```
+
+---
+
+### Full example
+
+```csharp
+DexFile dex = DexFile.ReadFrom("classes.dex");
+DexClass? cls = dex.FindClass("com.example.MainActivity");
+
+if (cls is not null)
+{
+    Console.WriteLine(cls.ClassName);           // com.example.MainActivity
+    Console.WriteLine(cls.SuperClass?.ClassName); // android.app.Activity
+
+    foreach (DexMethod m in cls.AllMethods)
+        Console.WriteLine($"  {m.Name}{m.Proto.ToSignature()}");
+}
+```
+
+---
+
+## DexType
+
+Namespace: `DexLib.Models`
+
+`DexType` wraps a JVM type descriptor string and provides helpers for interpreting it.
+
+### Properties
+
+<ResponseField name="Descriptor" type="string">
+  The raw JVM type descriptor. Examples: `"Ljava/lang/String;"`, `"I"`, `"[B"`.
+</ResponseField>
+
+<ResponseField name="ClassName" type="string">
+  Human-readable form. For object types strips the `L` prefix and `;` suffix and replaces `/` with `.`. For primitives and arrays returns the descriptor unchanged.
+</ResponseField>
+
+<ResponseField name="IsArray" type="bool">
+  `true` when `Descriptor` starts with `[`.
+</ResponseField>
+
+<ResponseField name="IsPrimitive" type="bool">
+  `true` when the descriptor is a single character belonging to `V Z B S C I J F D` (void, boolean, byte, short, char, int, long, float, double).
+</ResponseField>
+
+<ResponseField name="IsObject" type="bool">
+  `true` when `Descriptor` starts with `L`, i.e. a class or interface reference type.
+</ResponseField>
+
+```csharp
+var t = new DexType("Ljava/lang/String;");
+Console.WriteLine(t.ClassName);   // java.lang.String
+Console.WriteLine(t.IsObject);    // True
+Console.WriteLine(t.IsPrimitive); // False
+
+var intType = new DexType("I");
+Console.WriteLine(intType.IsPrimitive); // True
+```
+
+<Note>
+  `DexType` equality is based on ordinal comparison of `Descriptor`, so `new DexType("I") == new DexType("I")` is `true` via `Equals`.
+</Note>
+
+---
+
+## AccessFlags enum
+
+Namespace: `DexLib`
+
+`AccessFlags` is a `[Flags]` enum with underlying type `uint`. Values can be combined with the bitwise OR operator. The same enum is used for classes, methods, and fields, though not every flag is meaningful in every context.
+
+| Value | Hex | Description |
+|---|---|---|
+| `None` | `0x0000` | No flags set. |
+| `Public` | `0x0001` | Accessible from any class. |
+| `Private` | `0x0002` | Accessible only within the defining class. |
+| `Protected` | `0x0004` | Accessible within the package and subclasses. |
+| `Static` | `0x0008` | Class member is static. |
+| `Final` | `0x0010` | Cannot be overridden or subclassed. |
+| `Synchronized` | `0x0020` | Method acquires monitor on entry (methods). |
+| `Volatile` | `0x0040` | Field may be changed by concurrent threads (fields). |
+| `Bridge` | `0x0040` | Compiler-generated bridge method (methods). Shares value with `Volatile`. |
+| `Transient` | `0x0080` | Field is not serialized (fields). |
+| `Varargs` | `0x0080` | Last parameter is a varargs parameter (methods). Shares value with `Transient`. |
+| `Native` | `0x0100` | Implemented in native code; no `DexCode` body. |
+| `Interface` | `0x0200` | Class is an interface. |
+| `Abstract` | `0x0400` | No implementation; must be overridden. |
+| `Strict` | `0x0800` | Strict floating-point arithmetic (`strictfp`). |
+| `Synthetic` | `0x1000` | Compiler-generated; not in source. |
+| `Annotation` | `0x2000` | Class is an annotation type. |
+| `Enum` | `0x4000` | Class or field is an enum. |
+| `Constructor` | `0x10000` | Method is a constructor (`<init>` or `<clinit>`). |
+| `DeclaredSynchronized` | `0x20000` | Method declared `synchronized` in source. |
+
+```csharp
+// Combining flags
+var flags = AccessFlags.Public | AccessFlags.Static | AccessFlags.Final;
+bool isStatic = flags.HasFlag(AccessFlags.Static); // true
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DexFile" icon="file-code" href="/api/dex-file">
+    Load, save, and search across the whole DEX file
+  </Card>
+  <Card title="DexMethod and DexField" icon="code" href="/api/dex-method-field">
+    Method, field, prototype, and annotation models
+  </Card>
+  <Card title="DexFileBuilder" icon="hammer" href="/api/dex-builder">
+    Fluent API for building classes from scratch
+  </Card>
+  <Card title="Classes, methods, and fields guide" icon="book" href="/dex/classes-methods-fields">
+    Practical guide with more examples
+  </Card>
+</CardGroup>

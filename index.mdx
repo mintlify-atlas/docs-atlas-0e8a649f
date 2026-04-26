@@ -1,133 +1,61 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
-icon: 'star'
+title: "Slothful: C# library for Android APK modification"
+description: "Slothful is a .NET library for reading and writing Android DEX bytecode files and ARSC compiled resource tables inside APK archives."
 ---
 
-## Setting up
+Slothful gives you a clean, strongly-typed C# API to parse and rewrite the binary formats inside Android APK files. Whether you need to rename classes in a DEX file, replace localized strings in a resource table, or build a DEX file from scratch, Slothful handles the low-level binary work so you can focus on the task.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Read and modify your first DEX or ARSC file in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="cube" href="/installation">
+    Add Slothful to your .NET project
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="DEX Files" icon="file-code" href="/dex/overview">
+    Work with Dalvik Executable bytecode, classes, and methods
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="ARSC Resource Tables" icon="table" href="/arsc/overview">
+    Read and edit Android compiled resource tables
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## What you can do with Slothful
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Read & write DEX files" icon="arrows-rotate" href="/dex/reading-writing">
+    Parse any DEX file into a typed object graph and serialize it back with correct checksums
+  </Card>
+  <Card title="Modify classes and methods" icon="pen-to-square" href="/dex/classes-methods-fields">
+    Find, rename, add, or remove classes, methods, and fields
+  </Card>
+  <Card title="Build DEX from scratch" icon="hammer" href="/dex/builder">
+    Use the fluent DexFileBuilder API to construct valid DEX files programmatically
+  </Card>
+  <Card title="Edit string resources" icon="language" href="/arsc/editor">
+    Find and replace string values in compiled ARSC resource tables
+  </Card>
+  <Card title="Localization workflows" icon="globe" href="/guides/localization">
+    Enumerate strings by language qualifier and patch specific locales
+  </Card>
+  <Card title="Rename classes across an APK" icon="tag" href="/guides/renaming-classes">
+    Update class descriptors and all cross-references in one call
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started
 
-## Make your content agent ready
-
-Make your docs work for humans and AI agents alike.
-
-<Columns cols={2}>
-  <Card
-    title="Prompt component"
-    icon="robot"
-    href="/agent-ready/prompt"
-  >
-    Embed shareable AI prompts readers can copy or open in Cursor.
-  </Card>
-  <Card
-    title="Visibility"
-    icon="eye"
-    href="/agent-ready/visibility"
-  >
-    Show different content to humans and agents reading your docs.
-  </Card>
-  <Card
-    title="Contextual menu"
-    icon="bolt"
-    href="/agent-ready/contextual"
-  >
-    Give readers one-click access to Claude, ChatGPT, Cursor, and more.
-  </Card>
-  <Card
-    title="AI coding tools"
-    icon="wand-magic-sparkles"
-    href="/ai-tools/claude-code"
-  >
-    Set up Claude Code, Cursor, or Windsurf with Mintlify's skill.
-  </Card>
-</Columns>
-
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Add the library to your project">
+    Reference the Slothful project or add it as a dependency to your .NET solution.
+  </Step>
+  <Step title="Read a DEX or ARSC file">
+    Use `DexFile.ReadFrom(path)` or `ArscReader.Read(bytes)` to load the binary into a typed model.
+  </Step>
+  <Step title="Make your changes">
+    Use the high-level APIs — `DexFile`, `ArscEditor`, or `DexFileBuilder` — to modify the model in memory.
+  </Step>
+  <Step title="Write back">
+    Serialize your changes with `dexFile.WriteTo(path)` or `ArscWriter.Write(table)` and you're done.
+  </Step>
+</Steps>

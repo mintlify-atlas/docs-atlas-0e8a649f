@@ -1,0 +1,227 @@
+---
+title: "Building DEX files from scratch with DexFileBuilder"
+description: "Construct valid DEX files programmatically with the fluent DexFileBuilder, DexClassBuilder, DexMethodBuilder, DexFieldBuilder, and DexCodeBuilder APIs."
+---
+
+Slothful ships a fluent builder API that lets you construct a complete, well-formed DEX file without touching binary formats or managing internal pools. Starting from `DexFileBuilder.Create`, you chain class, method, field, code, and annotation builders together, then call `Build()` to get a ready-to-serialize `DexFile`.
+
+## Entry point: DexFileBuilder
+
+```csharp
+using DexLib.Builders;
+
+DexFile dex = DexFileBuilder.Create("035")
+    .DefineClass("Lcom/example/Hello;", AccessFlags.Public)
+        .WithSuperClass("Ljava/lang/Object;")
+        .WithSourceFile("Hello.java")
+        .DefineMethod("greet", AccessFlags.Public)
+            .WithReturnType("V")
+            .WithBody(code => code
+                .ReturnVoid())
+            .Add()
+        .BuildClass()
+    .Build();
+```
+
+<Tip>
+This is the exact example from the `DexFileBuilder` XML docs in the source. It produces a single class with one `void greet()` method that immediately returns.
+</Tip>
+
+`DexFileBuilder.Create` accepts a three-digit version string (default `"035"`). Call `Build()` when all classes are defined to retrieve the `DexFile`.
+
+## DexClassBuilder
+
+`DefineClass` on either `DexFileBuilder` or a previous `DexClassBuilder` returns a `DexClassBuilder` for the new class.
+
+| Method | Description |
+|--------|-------------|
+| `WithSuperClass(string descriptor)` | Sets the superclass (default is `Ljava/lang/Object;`) |
+| `WithSourceFile(string fileName)` | Records the originating source file name |
+| `WithInterface(string descriptor)` | Adds an implemented interface |
+| `WithAnnotation(string typeDescriptor, Action<DexAnnotationBuilder>?)` | Attaches a class-level annotation |
+| `DefineField(string name, string typeDescriptor, AccessFlags)` | Returns a `DexFieldBuilder` for a new field |
+| `DefineMethod(string name, AccessFlags)` | Returns a `DexMethodBuilder` for a new method |
+| `BuildClass()` | Finalizes the class and returns to the parent `DexFileBuilder` |
+| `DefineClass(string descriptor, AccessFlags)` | Finalizes this class and starts a new one on the same file builder |
+
+```csharp
+DexFileBuilder.Create()
+    .DefineClass("Lcom/example/Animal;", AccessFlags.Public | AccessFlags.Abstract)
+        .WithSuperClass("Ljava/lang/Object;")
+        .WithInterface("Ljava/io/Serializable;")
+        .WithAnnotation("Lcom/example/Metadata;", ann => ann
+            .WithStringElement("author", "Slothful"))
+        .BuildClass()
+    .Build();
+```
+
+## DexMethodBuilder
+
+`DefineMethod` on `DexClassBuilder` returns a `DexMethodBuilder`.
+
+| Method | Description |
+|--------|-------------|
+| `WithReturnType(string descriptor)` | Sets the return type (default `"V"` for void) |
+| `WithParameter(string typeDescriptor)` | Adds a parameter type |
+| `WithBody(Action<DexCodeBuilder>)` | Defines the method body using a `DexCodeBuilder` |
+| `WithAnnotation(string typeDescriptor, Action<DexAnnotationBuilder>?)` | Attaches a method-level annotation |
+| `Add()` | Adds the method to the class and returns the `DexClassBuilder` |
+
+```csharp
+.DefineMethod("add", AccessFlags.Public | AccessFlags.Static)
+    .WithReturnType("I")        // returns int
+    .WithParameter("I")         // first param: int
+    .WithParameter("I")         // second param: int
+    .WithBody(code => code
+        .WithRegisters(4, ins: 2, outs: 0)
+        .ReturnVoid())          // placeholder body
+    .Add()
+```
+
+## DexFieldBuilder
+
+`DefineField` on `DexClassBuilder` returns a `DexFieldBuilder`.
+
+| Method | Description |
+|--------|-------------|
+| `WithInitialValue(DexEncodedValue)` | Sets the static field initializer |
+| `WithAnnotation(string typeDescriptor, Action<DexAnnotationBuilder>?)` | Attaches a field-level annotation |
+| `Add()` | Adds the field to the class and returns the `DexClassBuilder` |
+
+```csharp
+.DefineField("TAG", "Ljava/lang/String;", AccessFlags.Private | AccessFlags.Static | AccessFlags.Final)
+    .WithInitialValue(DexEncodedValue.FromString("MyApp"))
+    .Add()
+```
+
+## DexCodeBuilder
+
+`DexCodeBuilder` is the code-generation component. It maintains a list of raw `ushort` instruction words and exposes typed emitter methods for common opcodes. Call `Build()` at the end to produce a `DexCode` object.
+
+### Register configuration
+
+```csharp
+code.WithRegisters(total: 4, ins: 1, outs: 0)
+```
+
+<ParamField path="total" type="ushort" required>
+  Total number of virtual registers used by the method.
+</ParamField>
+<ParamField path="ins" type="ushort" default="0">
+  Number of registers that hold incoming arguments (counted from the top of the register space).
+</ParamField>
+<ParamField path="outs" type="ushort" default="0">
+  Minimum register space required for outgoing method calls.
+</ParamField>
+
+### Instruction emitters
+
+| Method | Opcode | Description |
+|--------|--------|-------------|
+| `ReturnVoid()` | `ReturnVoid` (0x0E) | Return from a `void` method |
+| `Return(byte reg)` | `Return` (0x0F) | Return the 32-bit value in `reg` |
+| `Const4(byte dest, int value)` | `Const4` (0x12) | Load a 4-bit signed literal into `dest` |
+| `Const16(byte dest, short value)` | `Const16` (0x13) | Load a 16-bit signed literal into `dest` (2 code units) |
+| `Const(byte dest, int value)` | `Const` (0x14) | Load a 32-bit literal into `dest` (3 code units) |
+| `Move(byte dest, byte src)` | `Move` (0x01) | Copy 32-bit value from `src` to `dest` (4-bit operands) |
+| `Goto(sbyte offset)` | `Goto` (0x28) | Unconditional branch by a signed 8-bit code-unit offset |
+| `Nop()` | `Nop` (0x00) | Emit a no-operation word |
+| `MonitorEnter(byte reg)` | `MonitorEnter` (0x1D) | Acquire the monitor on the object in `reg` |
+| `MonitorExit(byte reg)` | `MonitorExit` (0x1E) | Release the monitor on the object in `reg` |
+| `EmitRaw(ushort word)` | — | Append a raw 16-bit word (for advanced usage) |
+
+### Full code body example
+
+```csharp
+.DefineMethod("clampPositive", AccessFlags.Public | AccessFlags.Static)
+    .WithReturnType("I")
+    .WithParameter("I")
+    .WithBody(code => code
+        .WithRegisters(3, ins: 1, outs: 0)
+        // v0 = 0
+        .Const4(dest: 0, value: 0)
+        // if input (v2) > 0 skip ahead by 2 code units (past ReturnVoid placeholder)
+        .Goto(offset: 2)
+        // return 0
+        .Return(reg: 0)
+        // return input
+        .Return(reg: 2))
+    .Add()
+```
+
+<Warning>
+`EmitRaw` writes a single 16-bit word without any validation. Use it only when you need an opcode that has no typed emitter and you know the exact encoding. Incorrect raw words will fail DEX verification on device.
+</Warning>
+
+## DexAnnotationBuilder
+
+`DexAnnotationBuilder` is returned by `WithAnnotation` calls on class, method, and field builders.
+
+| Method | Description |
+|--------|-------------|
+| `WithElement(string name, DexEncodedValue value)` | Adds an element with any encoded value |
+| `WithStringElement(string name, string value)` | Shorthand for a string-typed element |
+| `WithIntElement(string name, int value)` | Shorthand for an int-typed element |
+| `WithBoolElement(string name, bool value)` | Shorthand for a bool-typed element |
+
+```csharp
+.WithAnnotation("Lcom/example/Config;", ann => ann
+    .WithStringElement("version", "1.0")
+    .WithIntElement("revision", 42)
+    .WithBoolElement("debug", false))
+```
+
+## Complete example
+
+The following example constructs a `Hello` class with a `void greet()` method that is equivalent to what a Java compiler would emit for a minimal no-op method.
+
+```csharp
+using DexLib;
+using DexLib.Builders;
+
+DexFile dex = DexFileBuilder.Create("035")
+    .DefineClass("Lcom/example/Hello;", AccessFlags.Public)
+        .WithSuperClass("Ljava/lang/Object;")
+        .WithSourceFile("Hello.java")
+        .DefineField(
+            "TAG",
+            "Ljava/lang/String;",
+            AccessFlags.Private | AccessFlags.Static | AccessFlags.Final)
+            .WithInitialValue(DexEncodedValue.FromString("Hello"))
+            .Add()
+        .DefineMethod("<init>", AccessFlags.Public | AccessFlags.Constructor)
+            .WithReturnType("V")
+            .WithBody(code => code
+                .WithRegisters(1, ins: 1, outs: 0)
+                .ReturnVoid())
+            .Add()
+        .DefineMethod("greet", AccessFlags.Public)
+            .WithReturnType("V")
+            .WithAnnotation("Lcom/example/Exported;", ann => ann
+                .WithBoolElement("value", true))
+            .WithBody(code => code
+                .WithRegisters(1, ins: 1, outs: 0)
+                .ReturnVoid())
+            .Add()
+        .BuildClass()
+    .Build();
+
+dex.WriteTo("Hello.dex");
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DEX overview" icon="file-code" href="/dex/overview">
+    Understand the DexFile object model
+  </Card>
+  <Card title="Reading and writing" icon="arrows-rotate" href="/dex/reading-writing">
+    Serialize your built DexFile to disk or bytes
+  </Card>
+  <Card title="Bytecode" icon="microchip" href="/dex/bytecode">
+    Understand DexCode and the Opcode enum
+  </Card>
+  <Card title="API: DexFileBuilder" icon="code" href="/api/dex-builder">
+    DexFileBuilder API reference
+  </Card>
+</CardGroup>

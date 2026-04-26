@@ -1,0 +1,422 @@
+---
+title: "DexFileBuilder fluent API — Slothful DEX builder"
+description: "Reference for DexFileBuilder, DexClassBuilder, DexMethodBuilder, DexFieldBuilder, and DexAnnotationBuilder — the fluent DEX construction API."
+---
+
+The builder API lets you construct a valid `DexFile` from scratch using a fluent chain of method calls. Each builder type is responsible for one level of the DEX hierarchy: file → class → method or field → annotation. When you finish configuring a level, you call `BuildClass()` or `Add()` to return to the parent builder, and finally call `Build()` on `DexFileBuilder` to get a ready-to-serialize `DexFile`.
+
+All builder types are in the `DexLib.Builders` namespace.
+
+---
+
+## Quick example
+
+The following code creates a single-class DEX file with one `void greet()` method that immediately returns:
+
+```csharp
+DexFile dex = DexFileBuilder.Create("035")
+    .DefineClass("Lcom/example/Hello;", AccessFlags.Public)
+        .WithSuperClass("Ljava/lang/Object;")
+        .WithSourceFile("Hello.java")
+        .DefineMethod("greet", AccessFlags.Public)
+            .WithReturnType("V")
+            .WithBody(code => code
+                .ReturnVoid())
+            .Add()
+        .BuildClass()
+    .Build();
+
+dex.WriteTo("classes.dex");
+```
+
+---
+
+## DexFileBuilder
+
+`DexFileBuilder` is the entry point for the builder API.
+
+### `Create(string version = "035")`
+
+Creates a new builder for an empty DEX file.
+
+<ParamField path="version" type="string" default="035">
+  Three-digit DEX format version string. Defaults to `"035"`. Supported versions: `"035"`, `"037"`, `"038"`, `"039"`.
+</ParamField>
+
+```csharp
+var builder = DexFileBuilder.Create();        // "035"
+var builder038 = DexFileBuilder.Create("038"); // Android 8.0+
+```
+
+---
+
+### `DefineClass(string descriptor, AccessFlags flags = AccessFlags.Public)`
+
+Starts a new class definition and returns a `DexClassBuilder`.
+
+<ParamField path="descriptor" type="string" required>
+  JVM class descriptor in `L...;` form, e.g. `"Lcom/example/Foo;"`.
+</ParamField>
+
+<ParamField path="flags" type="AccessFlags" default="AccessFlags.Public">
+  Access flags for the class.
+</ParamField>
+
+<ResponseField name="returns" type="DexClassBuilder">
+  A builder scoped to the new class.
+</ResponseField>
+
+---
+
+### `Build()`
+
+Finalizes the file and returns the constructed `DexFile`.
+
+<ResponseField name="returns" type="DexFile">
+  The assembled `DexFile`. All classes that were finalized with `BuildClass()` are included. You can call `WriteTo` or `ToBytes` on this object directly.
+</ResponseField>
+
+```csharp
+DexFile dex = builder.Build();
+```
+
+---
+
+## DexClassBuilder
+
+Configures a single class definition. Obtained from `DexFileBuilder.DefineClass` or from another `DexClassBuilder.DefineClass`.
+
+### `WithSuperClass(string descriptor)`
+
+Sets the superclass. The default is `Ljava/lang/Object;`.
+
+<ParamField path="descriptor" type="string" required>
+  JVM descriptor of the superclass, e.g. `"Landroid/app/Activity;"`.
+</ParamField>
+
+<ResponseField name="returns" type="DexClassBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `WithSourceFile(string fileName)`
+
+Records the source file name in the class's debug metadata.
+
+<ParamField path="fileName" type="string" required>
+  Source file name without path, e.g. `"MainActivity.java"`.
+</ParamField>
+
+<ResponseField name="returns" type="DexClassBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `WithInterface(string descriptor)`
+
+Adds an interface that this class implements. Call multiple times to add several interfaces.
+
+<ParamField path="descriptor" type="string" required>
+  JVM descriptor of the interface, e.g. `"Ljava/io/Serializable;"`.
+</ParamField>
+
+<ResponseField name="returns" type="DexClassBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `WithAnnotation(string typeDescriptor, Action<DexAnnotationBuilder>? configure = null)`
+
+Adds a class-level annotation.
+
+<ParamField path="typeDescriptor" type="string" required>
+  JVM descriptor of the annotation type, e.g. `"Ljava/lang/Deprecated;"`.
+</ParamField>
+
+<ParamField path="configure" type="Action&lt;DexAnnotationBuilder&gt;?" default="null">
+  Optional callback to add annotation elements. Pass `null` for marker annotations with no elements.
+</ParamField>
+
+<ResponseField name="returns" type="DexClassBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+```csharp
+.WithAnnotation("Lmy/Annotation;", ann => ann
+    .WithStringElement("author", "Alice")
+    .WithIntElement("version", 2))
+```
+
+---
+
+### `DefineField(string name, string typeDescriptor, AccessFlags flags = AccessFlags.Public)`
+
+Starts a new field definition and returns a `DexFieldBuilder`.
+
+<ParamField path="name" type="string" required>
+  Unqualified field name.
+</ParamField>
+
+<ParamField path="typeDescriptor" type="string" required>
+  JVM type descriptor of the field, e.g. `"I"` for `int`, `"Ljava/lang/String;"` for `String`.
+</ParamField>
+
+<ParamField path="flags" type="AccessFlags" default="AccessFlags.Public">
+  Access flags.
+</ParamField>
+
+<ResponseField name="returns" type="DexFieldBuilder">
+  A builder scoped to the new field.
+</ResponseField>
+
+---
+
+### `DefineMethod(string name, AccessFlags flags = AccessFlags.Public)`
+
+Starts a new method definition and returns a `DexMethodBuilder`.
+
+<ParamField path="name" type="string" required>
+  Unqualified method name. Use `"<init>"` for instance constructors and `"<clinit>"` for static initializers.
+</ParamField>
+
+<ParamField path="flags" type="AccessFlags" default="AccessFlags.Public">
+  Access flags. Pass `AccessFlags.Public | AccessFlags.Static` for a static method, or `AccessFlags.Public | AccessFlags.Constructor` for a constructor.
+</ParamField>
+
+<ResponseField name="returns" type="DexMethodBuilder">
+  A builder scoped to the new method.
+</ResponseField>
+
+---
+
+### `BuildClass()`
+
+Finalizes the current class, registers it with the parent file builder, and returns the `DexFileBuilder`.
+
+<ResponseField name="returns" type="DexFileBuilder">
+  The parent file builder, ready for another `DefineClass` or `Build` call.
+</ResponseField>
+
+---
+
+### `DefineClass(string descriptor, AccessFlags flags = AccessFlags.Public)`
+
+A shortcut available on `DexClassBuilder` itself. Finalizes the current class and immediately starts a new one, returning the new `DexClassBuilder`. Useful when defining several classes sequentially without extra indentation.
+
+<ParamField path="descriptor" type="string" required>
+  JVM descriptor of the next class.
+</ParamField>
+
+<ParamField path="flags" type="AccessFlags" default="AccessFlags.Public">
+  Access flags for the next class.
+</ParamField>
+
+<ResponseField name="returns" type="DexClassBuilder">
+  A new builder for the next class.
+</ResponseField>
+
+```csharp
+DexFile dex = DexFileBuilder.Create()
+    .DefineClass("Lcom/example/Foo;")
+        .WithSuperClass("Ljava/lang/Object;")
+        .BuildClass()
+    .DefineClass("Lcom/example/Bar;")
+        .WithSuperClass("Ljava/lang/Object;")
+        .BuildClass()
+    .Build();
+```
+
+---
+
+## DexMethodBuilder
+
+Configures a single method. Obtained from `DexClassBuilder.DefineMethod`.
+
+### `WithReturnType(string descriptor)`
+
+Sets the method's return type. Defaults to `"V"` (void) if not called.
+
+<ParamField path="descriptor" type="string" required>
+  JVM type descriptor, e.g. `"V"`, `"I"`, `"Ljava/lang/String;"`.
+</ParamField>
+
+<ResponseField name="returns" type="DexMethodBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `WithParameter(string typeDescriptor)`
+
+Appends a parameter type to the method prototype. Call once per parameter in declaration order.
+
+<ParamField path="typeDescriptor" type="string" required>
+  JVM type descriptor of the parameter.
+</ParamField>
+
+<ResponseField name="returns" type="DexMethodBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `WithBody(Action<DexCodeBuilder> build)`
+
+Attaches a method body by invoking a callback that receives a `DexCodeBuilder`. The builder's `Build()` is called automatically; you do not need to call it yourself.
+
+<ParamField path="build" type="Action&lt;DexCodeBuilder&gt;" required>
+  A callback that emits instructions onto the provided `DexCodeBuilder`.
+</ParamField>
+
+<ResponseField name="returns" type="DexMethodBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+```csharp
+.WithBody(code => code
+    .WithRegisters(2, ins: 1)
+    .Const4(0, 1)
+    .Return(0))
+```
+
+<Note>
+  If you do not call `WithBody`, `Method.Code` will be `null`, making the method effectively abstract. This is intentional for interface or abstract class methods.
+</Note>
+
+---
+
+### `WithAnnotation(string typeDescriptor, Action<DexAnnotationBuilder>? configure = null)`
+
+Adds a method-level annotation. Same signature as `DexClassBuilder.WithAnnotation`.
+
+<ResponseField name="returns" type="DexMethodBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `Add()`
+
+Finalizes the method, routes it to `DirectMethods` or `VirtualMethods` (based on its flags), and returns the parent `DexClassBuilder`.
+
+<ResponseField name="returns" type="DexClassBuilder">
+  The parent class builder.
+</ResponseField>
+
+---
+
+## DexFieldBuilder
+
+Configures a single field. Obtained from `DexClassBuilder.DefineField`.
+
+### `WithInitialValue(DexEncodedValue value)`
+
+Sets the static field's initial value.
+
+<ParamField path="value" type="DexEncodedValue" required>
+  A value created with `DexEncodedValue.FromString(...)`, `DexEncodedValue.FromInt(...)`, etc.
+</ParamField>
+
+<ResponseField name="returns" type="DexFieldBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+```csharp
+.DefineField("TAG", "Ljava/lang/String;", AccessFlags.Public | AccessFlags.Static | AccessFlags.Final)
+    .WithInitialValue(DexEncodedValue.FromString("MyClass"))
+    .Add()
+```
+
+---
+
+### `WithAnnotation(string typeDescriptor, Action<DexAnnotationBuilder>? configure = null)`
+
+Adds a field-level annotation. Same signature as `DexClassBuilder.WithAnnotation`.
+
+<ResponseField name="returns" type="DexFieldBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+---
+
+### `Add()`
+
+Finalizes the field, routes it to `StaticFields` or `InstanceFields`, and returns the parent `DexClassBuilder`.
+
+<ResponseField name="returns" type="DexClassBuilder">
+  The parent class builder.
+</ResponseField>
+
+---
+
+## DexAnnotationBuilder
+
+Configures elements on an annotation instance. Obtained from the `configure` callback passed to `WithAnnotation`.
+
+### `WithElement(string name, DexEncodedValue value)`
+
+Adds a named element with an arbitrary encoded value.
+
+<ParamField path="name" type="string" required>
+  Element name.
+</ParamField>
+
+<ParamField path="value" type="DexEncodedValue" required>
+  Encoded value. Use the `DexEncodedValue` static factories.
+</ParamField>
+
+<ResponseField name="returns" type="DexAnnotationBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+### `WithStringElement(string name, string value)`
+
+Convenience wrapper — equivalent to `WithElement(name, DexEncodedValue.FromString(value))`.
+
+### `WithIntElement(string name, int value)`
+
+Convenience wrapper — equivalent to `WithElement(name, DexEncodedValue.FromInt(value))`.
+
+### `WithBoolElement(string name, bool value)`
+
+Convenience wrapper — equivalent to `WithElement(name, DexEncodedValue.FromBool(value))`.
+
+---
+
+## Full builder example
+
+```csharp
+DexFile dex = DexFileBuilder.Create("035")
+    .DefineClass("Lcom/example/Hello;", AccessFlags.Public)
+        .WithSuperClass("Ljava/lang/Object;")
+        .WithSourceFile("Hello.java")
+        .DefineMethod("greet", AccessFlags.Public)
+            .WithReturnType("V")
+            .WithBody(code => code
+                .ReturnVoid())
+            .Add()
+        .BuildClass()
+    .Build();
+
+dex.WriteTo("classes.dex");
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DexCodeBuilder" icon="terminal" href="/api/dex-code-builder">
+    Emit Dalvik bytecode instructions in method bodies
+  </Card>
+  <Card title="DexFile" icon="file-code" href="/api/dex-file">
+    Load, save, and modify existing DEX files
+  </Card>
+  <Card title="DexClass" icon="cube" href="/api/dex-class">
+    Class model, DexType, and AccessFlags reference
+  </Card>
+  <Card title="DEX builder guide" icon="hammer" href="/dex/builder">
+    Practical introduction to the fluent builder API
+  </Card>
+</CardGroup>

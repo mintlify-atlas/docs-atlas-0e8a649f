@@ -1,0 +1,130 @@
+---
+title: "Add Slothful to your .NET project"
+description: "How to reference the Slothful source project, which namespaces to import, and what the target framework and compiler settings require."
+keywords: ["slothful", "installation", "dotnet", "csproj", "project reference", "net10"]
+---
+
+Slothful is a source-only library — it is not published to NuGet. You add it to your solution by referencing the Slothful project directly from your `.csproj` file. This section explains how to do that, what the framework requirements are, and how the namespaces are organized.
+
+## Prerequisites
+
+- .NET 10 SDK or later
+- A copy of the Slothful source tree (clone or submodule the repository into your solution)
+
+<Tip>
+If you add Slothful as a Git submodule, you can pin it to a specific commit and pull updates with `git submodule update`.
+</Tip>
+
+## Add the project reference
+
+<Steps>
+  <Step title="Place the Slothful source in your solution">
+    Clone or copy the Slothful repository alongside your own project. A common layout is:
+
+    ```
+    MySolution/
+    ├── MyApp/
+    │   └── MyApp.csproj
+    └── Slothful/
+        └── Slothful.csproj
+    ```
+  </Step>
+
+  <Step title="Add a ProjectReference to your .csproj">
+    Open your project file and add a `<ProjectReference>` item pointing to `Slothful.csproj`:
+
+    ```xml
+    <ItemGroup>
+      <ProjectReference Include="..\Slothful\Slothful.csproj" />
+    </ItemGroup>
+    ```
+
+    Adjust the relative path to match where you placed the Slothful directory.
+  </Step>
+
+  <Step title="Restore and build">
+    Run a restore and build to confirm the reference resolves correctly:
+
+    ```bash
+    dotnet build
+    ```
+  </Step>
+</Steps>
+
+## Target framework and compiler settings
+
+Slothful targets **net10.0** with the following settings in `Slothful.csproj`:
+
+```xml
+<PropertyGroup>
+  <TargetFramework>net10.0</TargetFramework>
+  <ImplicitUsings>enable</ImplicitUsings>
+  <Nullable>enable</Nullable>
+</PropertyGroup>
+```
+
+Your consuming project must also target `net10.0` (or a compatible framework). If you have nullable reference types disabled in your project, you may need to handle nullable annotations from Slothful's public API, particularly the `?` return types on methods such as `DexFile.FindClass` and `ArscEditor.GetStringValue`.
+
+## Namespaces
+
+Slothful exposes two namespaces. Add the relevant `using` directives at the top of each file where you need them, or add them to your project's global usings file.
+
+<Tabs>
+  <Tab title="Per-file usings">
+    ```csharp
+    using DexLib;           // DexFile, DexClass, DexMethod, DexField, DexFileBuilder
+    using DexLib.Builders;  // DexFileBuilder, DexClassBuilder, DexMethodBuilder
+    using DexLib.Models;    // DexType, DexProto, DexCode, AccessFlags, etc.
+
+    using ArscLib;          // ArscReader, ArscWriter, ArscEditor
+    using ArscLib.Models;   // ResourceTable, ResourcePackage, ResourceType, etc.
+    ```
+  </Tab>
+  <Tab title="Global usings">
+    Add a `GlobalUsings.cs` file to your project (or append to an existing one):
+
+    ```csharp
+    global using DexLib;
+    global using DexLib.Builders;
+    global using ArscLib;
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+The `Slothful.Common` namespace (which contains the internal `Guard` helper) is already imported globally within the Slothful project itself via its own `GlobalUsings.cs`. You do not need to import it in your own code.
+</Note>
+
+## Verify the setup
+
+After building, confirm both subsystems are accessible with a short smoke test:
+
+```csharp
+using DexLib;
+using ArscLib;
+
+// DEX smoke test — creates an empty DEX file object
+DexFile dex = DexFile.Create("035");
+Console.WriteLine(dex); // "DexFile v035 | 0 classes"
+
+// ARSC smoke test — parses a real .arsc file
+ResourceTable table = ArscReader.Read(File.ReadAllBytes("resources.arsc"));
+Console.WriteLine($"Packages: {table.Packages.Count}");
+```
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Read and modify your first DEX or ARSC file
+  </Card>
+  <Card title="Introduction" icon="book-open" href="/introduction">
+    Overview of Slothful's two subsystems and key classes
+  </Card>
+  <Card title="DEX overview" icon="file-code" href="/dex/overview">
+    How DEX files are structured and what Slothful exposes
+  </Card>
+  <Card title="ARSC overview" icon="table" href="/arsc/overview">
+    How ARSC resource tables are structured and how to navigate them
+  </Card>
+</CardGroup>

@@ -1,0 +1,284 @@
+---
+title: "ARSC Resource Model: ArscLib.Models Type Reference"
+description: "Reference tables for ArscLib.Models types: ResourcePackage, ResourceType, ResourceEntry, ResValue, ResConfig, StringPool, EntryFlags, and ResValueType."
+---
+
+When `ArscReader` parses a `resources.arsc` file it returns a `ResourceTable` — the root of a tree of model objects in the `ArscLib.Models` namespace. Understanding this object graph lets you navigate, inspect, and mutate resources at any level of detail, from the top-level package list down to the raw bytes of an individual value.
+
+## `ResourceTable`
+
+The root object. It holds the global string pool and a list of packages.
+
+| Member | Type | Description |
+|---|---|---|
+| `GlobalStringPool` | `StringPool` | The shared pool of string *values* referenced by all `ResValue` entries with `DataType == String`. |
+| `Packages` | `List<ResourcePackage>` | All packages defined in the file. Most APKs have exactly one with ID `0x7F`. |
+
+**Lookup helpers:**
+
+```csharp
+// Find a package by numeric ID
+ResourcePackage? pkg = table.FindPackage(0x7F);
+
+// Find a package by name
+ResourcePackage? pkg = table.FindPackage("com.example.app");
+
+// Find all matching entries for a resource ID across all configurations
+foreach (var (type, config, index, entry) in table.FindResource(0x7F0B0012))
+{
+    Console.WriteLine($"[{config.Config}] {entry.Value?.DataType}: 0x{entry.Value?.Data:X8}");
+}
+```
+
+`FindResource` yields `(ResourceType type, ResourceTypeConfig config, int entryIndex, ResourceEntry entry)` tuples — one tuple per configuration that contains a non-null entry for the given resource ID.
+
+## `ResourcePackage`
+
+Represents one `ResTable_package` chunk. An app `resources.arsc` typically has a single package with ID `0x7F`; the Android framework resource table uses `0x01`.
+
+| Member | Type | Description |
+|---|---|---|
+| `Id` | `uint` | Package ID (e.g. `0x7F` for application resources). |
+| `Name` | `string` | Package name (e.g. `"com.example.app"`). |
+| `TypeStringPool` | `StringPool` | Pool whose strings are the type names (`"string"`, `"layout"`, `"drawable"`, …). |
+| `KeyStringPool` | `StringPool` | Pool whose strings are the entry names (`"app_name"`, `"ic_launcher"`, …). |
+| `Types` | `List<ResourceType>` | All resource types in this package, ordered by type ID. |
+
+```csharp
+ResourcePackage? pkg = table.FindPackage(0x7F);
+if (pkg is not null)
+{
+    // By 1-based type ID
+    ResourceType? stringType = pkg.FindType(typeId: 0x0B);
+
+    // By type name
+    ResourceType? stringType = pkg.FindType("string");
+
+    Console.WriteLine($"Package: {pkg.Name}  Types: {pkg.Types.Count}");
+}
+```
+
+## `ResourceType`
+
+Represents one resource type — the combined view of all `TableTypeSpec` and `TableType` chunks for a given type ID.
+
+| Member | Type | Description |
+|---|---|---|
+| `Id` | `byte` | 1-based type ID. Type `1` is the first type declared in `TypeStringPool`. |
+| `Name` | `string` | Type name, e.g. `"string"`, `"drawable"`, `"layout"`, `"attr"`. |
+| `SpecFlags` | `List<uint>` | Per-entry spec flags from the `TableTypeSpec` chunk. Index corresponds to entry index; each value is a bitmask indicating which configuration axes differentiate that entry. |
+| `Configs` | `List<ResourceTypeConfig>` | All (type, config) blocks for this type. One block per `TableType` chunk. |
+
+```csharp
+ResourceType? stringType = pkg.FindType("string");
+if (stringType is not null)
+{
+    Console.WriteLine($"Type '{stringType.Name}' (ID {stringType.Id}): {stringType.Configs.Count} config(s)");
+}
+```
+
+## `ResourceTypeConfig`
+
+One `TableType` chunk — a snapshot of all entries for a resource type in a single configuration.
+
+| Member | Type | Description |
+|---|---|---|
+| `Config` | `ResConfig` | The configuration qualifiers (language, region, density, orientation, …). |
+| `Entries` | `List<ResourceEntry?>` | Entry list indexed by entry ID. A `null` slot means no value exists for that entry in this configuration (`NO_ENTRY` / offset `0xFFFFFFFF` in the binary). |
+
+```csharp
+foreach (ResourceTypeConfig cfg in stringType.Configs)
+{
+    Console.WriteLine($"Config: {cfg.Config}");
+
+    for (int i = 0; i < cfg.Entries.Count; i++)
+    {
+        ResourceEntry? entry = cfg.Entries[i];
+        if (entry is null) continue; // NO_ENTRY slot — skip
+
+        string key = pkg.KeyStringPool.Get((int)entry.Key) ?? $"key{entry.Key}";
+        Console.WriteLine($"  [{i}] {key}");
+    }
+}
+```
+
+<Note>
+Always null-check entries before accessing them. A `null` element means the resource has no value in that particular configuration; it is a normal part of the format, not an error.
+</Note>
+
+## `ResourceEntry`
+
+One entry within a `ResourceTypeConfig.Entries` list. An entry is either *simple* (holds a single `ResValue`) or *complex* (a bag/map that holds a list of `MapEntry` key-value pairs).
+
+| Member | Type | Description |
+|---|---|---|
+| `Size` | `ushort` | Header size on disk (always `8` for simple entries). |
+| `Flags` | `EntryFlags` | Bitmask of `EntryFlags` values. |
+| `Key` | `uint` | Index into the package's `KeyStringPool` — the resource entry name. |
+| `Value` | `ResValue?` | The value for simple (non-complex) entries; `null` for complex entries. |
+| `ParentRef` | `uint` | For complex entries: the resource ID of the parent bag, or `0`. |
+| `MapEntries` | `List<MapEntry>` | For complex entries: the key-value pairs. |
+| `IsComplex` | `bool` | `true` when `(Flags & EntryFlags.Complex) != 0`. |
+
+```csharp
+if (entry.IsComplex)
+{
+    Console.WriteLine($"Bag entry with {entry.MapEntries.Count} map entries, parent=0x{entry.ParentRef:X8}");
+    foreach (MapEntry me in entry.MapEntries)
+        Console.WriteLine($"  attr=0x{me.Name:X8}  {me.Value}");
+}
+else if (entry.Value is not null)
+{
+    Console.WriteLine($"Simple entry: {entry.Value.DataType} = 0x{entry.Value.Data:X8}");
+}
+```
+
+### `EntryFlags`
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `None` | `0x0000` | No flags set. |
+| `Complex` | `0x0001` | Entry is a complex bag/map. |
+| `Public` | `0x0002` | Entry is public. |
+| `Weak` | `0x0004` | Entry is weak (can be overridden). |
+
+## `MapEntry`
+
+A single key-value pair inside a complex `ResourceEntry`.
+
+| Member | Type | Description |
+|---|---|---|
+| `Name` | `uint` | The attribute resource ID that identifies this map key. |
+| `Value` | `ResValue` | The value associated with this key. |
+
+## `ResValue`
+
+An 8-byte typed value stored in a resource entry or map entry.
+
+| Member | Type | Description |
+|---|---|---|
+| `Size` | `ushort` | On-disk size; always `8`. |
+| `Res0` | `byte` | Reserved; always `0`. |
+| `DataType` | `ResValueType` | Describes how to interpret `Data`. |
+| `Data` | `uint` | The raw 32-bit payload. |
+| `DataAsInt` | `int` | `Data` reinterpreted as a signed 32-bit integer. |
+| `DataAsFloat` | `float` | `Data` reinterpreted as an IEEE-754 single-precision float. |
+
+```csharp
+ResValue v = entry.Value!;
+switch (v.DataType)
+{
+    case ResValueType.String:
+        string text = table.GlobalStringPool.Get((int)v.Data) ?? "";
+        Console.WriteLine($"String: \"{text}\"");
+        break;
+    case ResValueType.Reference:
+        Console.WriteLine($"Reference: 0x{v.Data:X8}");
+        break;
+    case ResValueType.IntBoolean:
+        Console.WriteLine($"Boolean: {v.Data != 0}");
+        break;
+    case ResValueType.Float:
+        Console.WriteLine($"Float: {v.DataAsFloat}");
+        break;
+    case ResValueType.IntColorArgb8:
+        Console.WriteLine($"Color: #{v.Data:X8}");
+        break;
+}
+```
+
+### `ResValueType` enum
+
+| Member | Byte | Meaning |
+|---|---|---|
+| `Null` | `0x00` | No value. |
+| `Reference` | `0x01` | `Data` is a resource ID referencing another resource. |
+| `Attribute` | `0x02` | `Data` is a reference to a theme attribute. |
+| `String` | `0x03` | `Data` is an index into the global `StringPool`. |
+| `Float` | `0x04` | `Data` is a 32-bit IEEE-754 float. |
+| `Dimension` | `0x05` | `Data` is an encoded dimension (value + unit). |
+| `Fraction` | `0x06` | `Data` is an encoded fraction. |
+| `DynReference` | `0x07` | Dynamic resource reference (shared libraries). |
+| `DynAttribute` | `0x08` | Dynamic attribute reference (shared libraries). |
+| `IntDec` | `0x10` | `Data` is a decimal integer. |
+| `IntHex` | `0x11` | `Data` is a hexadecimal integer. |
+| `IntBoolean` | `0x12` | `Data` is a boolean (`0` = false, non-zero = true). |
+| `IntColorArgb8` | `0x1C` | `Data` is an ARGB8 color (`0xAARRGGBB`). |
+| `IntColorRgb8` | `0x1D` | `Data` is an RGB8 color (`0x00RRGGBB`). |
+| `IntColorArgb4` | `0x1E` | `Data` is an ARGB4 color. |
+| `IntColorRgb4` | `0x1F` | `Data` is an RGB4 color. |
+
+## `ResConfig`
+
+Holds the full set of resource configuration qualifiers for a `ResourceTypeConfig`. Fields correspond to the `ResTable_config` C struct from Android's `ResourceTypes.h`.
+
+| Member | Type | Description |
+|---|---|---|
+| `Language` | `string` | Two-letter ISO-639-1 language code, e.g. `"en"`. |
+| `Region` | `string` | Two-letter ISO-3166-1 region code, e.g. `"US"`. |
+| `Orientation` | `Orientation` | `Any`, `Port`, `Land`, or `Square`. |
+| `Touchscreen` | `Touchscreen` | `Any`, `NoTouch`, `Stylus`, or `Finger`. |
+| `Density` | `ushort` | Screen DPI; `0` means any/default. |
+| `Keyboard` | `byte` | Keyboard type. |
+| `Navigation` | `byte` | Navigation type. |
+| `InputFlags` | `byte` | Input method flags. |
+| `LayoutDir` | `LayoutDir` | `Any`, `LTR`, or `RTL`. |
+| `SmallestScreenWidthDp` | `ushort` | Smallest screen width in dp (API 13+). |
+| `ScreenWidthDp` | `ushort` | Available screen width in dp. |
+| `ScreenHeightDp` | `ushort` | Available screen height in dp. |
+| `SdkVersion` | `ushort` | Minimum SDK version qualifier. |
+| `NightMode` | `NightMode` | `Any`, `NotNight`, or `Night`. |
+| `Size` | `uint` | On-disk size of the config block (varies across API levels). |
+| `RawBytes` | `byte[]?` | The original raw bytes of the config, used for round-trip fidelity. |
+
+`ResConfig.ToString()` returns a human-readable qualifier string in Android folder-name syntax — for example `"en-rUS"`, `"land-hdpi"`, `"v26"`, or `"(default)"`. This is the same string that `ArscEditor` methods compare against when you pass a `configQualifier` parameter.
+
+## `StringPool`
+
+A mutable list of strings that backs the global value pool, the package type pool, and the package key pool.
+
+| Member | Type | Description |
+|---|---|---|
+| `Strings` | `List<string>` | All strings stored in the pool, in index order. |
+| `Flags` | `StringPoolFlags` | Encoding and sort flags. |
+| `IsUtf8` | `bool` | `true` when `(Flags & StringPoolFlags.Utf8) != 0`. |
+
+**Methods:**
+
+```csharp
+StringPool pool = table.GlobalStringPool;
+
+// Get a string by index (returns null if out of range)
+string? value = pool.Get(42);
+
+// Find the index of an existing string (-1 if absent)
+int idx = pool.IndexOf("Hello");
+
+// Add a string if absent and return its index; reuse existing index if present
+int idx = pool.Intern("New String");
+```
+
+### `StringPoolFlags`
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `None` | `0x00000000` | No flags. |
+| `Sorted` | `0x00000001` | Strings are in sorted order. |
+| `Utf8` | `0x00000100` | Strings are UTF-8 encoded (otherwise UTF-16). |
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ARSC overview" icon="table" href="/arsc/overview">
+    Chunk types, resource ID format, and the ArscLib namespace
+  </Card>
+  <Card title="Reading and writing" icon="arrows-rotate" href="/arsc/reading-writing">
+    Parse and serialize ResourceTable with ArscReader and ArscWriter
+  </Card>
+  <Card title="ArscEditor" icon="pen-to-square" href="/arsc/editor">
+    High-level string search, read, and update operations
+  </Card>
+  <Card title="API reference" icon="code" href="/api/resource-table">
+    Full API reference for ResourceTable and related model types
+  </Card>
+</CardGroup>

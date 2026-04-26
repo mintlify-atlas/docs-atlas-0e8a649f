@@ -1,0 +1,131 @@
+---
+title: "Reading and Writing ARSC Files: ArscReader and ArscWriter"
+description: "Use ArscReader to parse resources.arsc into a ResourceTable, edit it, then write back with ArscWriter. Both overloads require seekable streams."
+---
+
+`ArscReader` and `ArscWriter` are the two static entry points for ARSC I/O in Slothful. `ArscReader` parses a raw `resources.arsc` binary — either a `byte[]` or a seekable `Stream` — into a `ResourceTable` object graph you can inspect and modify. `ArscWriter` takes any `ResourceTable` (including one you built or modified yourself) and serializes it back to bytes or a stream. Both classes live in the `ArscLib` namespace.
+
+## Reading
+
+### From a byte array
+
+The simplest overload accepts a `byte[]` and wraps it in a `MemoryStream` internally:
+
+```csharp
+byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(arscBytes);
+```
+
+### From a stream
+
+Pass any seekable `Stream` directly. The reader does not close or dispose the stream after parsing:
+
+```csharp
+using var fs = File.OpenRead("resources.arsc");
+ResourceTable table = ArscReader.Read(fs);
+```
+
+<Warning>
+The stream **must** support seeking. `ArscReader` validates this with an internal `Guard.Condition` check and throws `ArgumentException` if `stream.CanSeek` is `false`. Non-seekable sources (network streams, `GZipStream`, etc.) must be buffered into a `MemoryStream` first.
+</Warning>
+
+## Writing
+
+### To a byte array
+
+The most common use case — returns the fully serialized ARSC bytes:
+
+```csharp
+byte[] output = ArscWriter.Write(table);
+```
+
+### To a stream
+
+Write into an existing seekable stream. The writer does not close or dispose the stream:
+
+```csharp
+using var fs = File.OpenWrite("resources_modified.arsc");
+ArscWriter.Write(table, fs);
+```
+
+<Warning>
+Like the reader, the writer requires a seekable stream. It back-patches chunk sizes and offsets by seeking to placeholder positions after writing the data that follows them. Passing a non-seekable stream throws `ArgumentException`.
+</Warning>
+
+## Round-trip fidelity
+
+Slothful is designed for round-trip safety. When `ArscReader` parses a `ResConfig` block, it stores the complete raw bytes of that block in `ResConfig.RawBytes`. When `ArscWriter` encounters a non-null `RawBytes` value, it writes those bytes verbatim — preserving any configuration fields that Slothful does not explicitly model (vendor extensions, newer API-level fields, etc.).
+
+This means you can safely read an ARSC file from any Android API level, modify only the parts you care about, and write it back without corrupting the configuration qualifiers you did not touch.
+
+## Full round-trip example
+
+The pattern for modifying a `resources.arsc` inside an APK is always the same: read → modify → write.
+
+```csharp
+using ArscLib;
+using ArscLib.Models;
+
+// 1. Read the binary from disk (or extract from a ZipArchive)
+byte[] originalBytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(originalBytes);
+
+// 2. Use ArscEditor for common modifications
+var editor = new ArscEditor(table);
+
+// Replace a specific string resource value across all configurations
+editor.SetStringValue(0x7F0B0012, "New App Name");
+
+// Or do a global find-and-replace in the string pool
+editor.ReplaceInGlobalPool("Old App Name", "New App Name");
+
+// 3. Serialize back to bytes
+byte[] modifiedBytes = ArscWriter.Write(table);
+
+// 4. Write to disk (or inject back into a ZipArchive)
+File.WriteAllBytes("resources_modified.arsc", modifiedBytes);
+```
+
+<Tip>
+When working with a full APK, open the APK as a `ZipArchive`, extract `resources.arsc` into a `MemoryStream`, parse it, modify it, then replace the entry in the archive. See the [Modifying APK strings](/guides/modifying-apk-strings) guide for a complete example.
+</Tip>
+
+## Stream-based round-trip
+
+If you are building a pipeline that avoids materializing byte arrays, use the stream overloads for both read and write:
+
+```csharp
+using ArscLib;
+
+// Read from a seekable stream
+using var input = new MemoryStream(rawBytes);
+ResourceTable table = ArscReader.Read(input);
+
+// ... modify table ...
+
+// Write to a separate seekable output stream
+using var output = new MemoryStream();
+ArscWriter.Write(table, output);
+byte[] result = output.ToArray();
+```
+
+<Note>
+Both `ArscReader.Read(Stream)` and `ArscWriter.Write(ResourceTable, Stream)` leave the stream open after returning (`leaveOpen: true` on the internal `BinaryReader`/`BinaryWriter`). You control the stream lifetime through your own `using` block.
+</Note>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ARSC overview" icon="table" href="/arsc/overview">
+    Understand the chunk-based binary format and resource ID structure
+  </Card>
+  <Card title="ArscEditor" icon="pen-to-square" href="/arsc/editor">
+    High-level API for finding and replacing string values
+  </Card>
+  <Card title="Resource model" icon="sitemap" href="/arsc/resource-model">
+    The full object graph returned by ArscReader
+  </Card>
+  <Card title="API reference" icon="code" href="/api/arsc-reader-writer">
+    Complete method signatures for ArscReader and ArscWriter
+  </Card>
+</CardGroup>

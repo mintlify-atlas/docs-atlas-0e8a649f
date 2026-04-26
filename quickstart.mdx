@@ -1,81 +1,199 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
-icon: 'rocket'
+title: "Get started with Slothful in five minutes"
+description: "Learn how to read a DEX file, inspect classes and methods, replace string resources in an ARSC table, and write modified files back to disk."
+keywords: ["slothful", "quickstart", "dex", "arsc", "android", "apk", "csharp"]
 ---
 
-## Get started in three steps
+This page walks you through the two most common workflows: reading a DEX file and inspecting its classes, then loading an ARSC resource table, finding a string resource, and writing the modified table back to disk. Both workflows follow the same pattern — parse into a typed model, make changes in memory, serialize back to bytes.
 
-Get your documentation site running locally and make your first customization.
+<Note>
+Before following these steps, add Slothful to your project. See [Installation](/installation) if you haven't done this yet.
+</Note>
 
-### Step 1: Set up your local environment
+## DEX workflow
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+The DEX workflow lets you read a `classes.dex` file, inspect its class definitions, and write changes back.
 
-### Step 2: Deploy your changes
+<Steps>
+  <Step title="Read the DEX file">
+    Pass a file path to `DexFile.ReadFrom`. The method parses the binary and returns a fully populated `DexFile` object.
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+    ```csharp
+    using DexLib;
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    DexFile dex = DexFile.ReadFrom("classes.dex");
+    Console.WriteLine(dex); // e.g. "DexFile v035 | 142 classes"
+    ```
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Inspect classes">
+    The `Classes` property exposes every class in the file. Use `FindClass` with either a dotted name or a JVM descriptor.
 
-### Step 3: Go live
+    ```csharp
+    // Find by dotted class name
+    DexClass? cls = dex.FindClass("com.example.app.MainActivity");
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+    if (cls is not null)
+    {
+        Console.WriteLine($"Super: {cls.SuperClass?.Descriptor}");
+        Console.WriteLine($"Methods: {cls.AllMethods.Count()}");
+
+        foreach (DexMethod method in cls.AllMethods)
+            Console.WriteLine($"  {method.AccessFlags} {method.Name}");
+    }
+    ```
+  </Step>
+
+  <Step title="Find a method and inspect its body">
+    `DexClass.FindMethod` looks up a method by name. The `Code` property holds the bytecode if the method is not abstract or native.
+
+    ```csharp
+    DexMethod? onCreate = cls?.FindMethod("onCreate");
+
+    if (onCreate?.Code is not null)
+    {
+        Console.WriteLine($"Registers: {onCreate.Code.RegistersSize}");
+        Console.WriteLine($"Instructions: {onCreate.Code.Instructions.Count}");
+    }
+    ```
+  </Step>
+
+  <Step title="Rename a class">
+    `DexFile.RenameClass` updates the class descriptor and all references to it (superclass declarations, interface lists) in one call.
+
+    ```csharp
+    dex.RenameClass(
+        "Lcom/example/app/MainActivity;",
+        "Lcom/example/app/HomeActivity;"
+    );
+    ```
+  </Step>
+
+  <Step title="Write the modified DEX back to disk">
+    Call `WriteTo` with a file path to serialize the updated model back to a valid DEX binary with a correct checksum.
+
+    ```csharp
+    dex.WriteTo("classes_patched.dex");
+    ```
+  </Step>
+</Steps>
+
+## ARSC workflow
+
+The ARSC workflow lets you load a compiled `resources.arsc` file, find string resources by value or resource ID, replace them, and write the result back.
+
+<Steps>
+  <Step title="Read the ARSC file">
+    `ArscReader.Read` accepts a `byte[]` or a `Stream`. It returns a `ResourceTable` — the top-level model for the entire compiled resource table.
+
+    ```csharp
+    using ArscLib;
+
+    byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+    ResourceTable table = ArscReader.Read(arscBytes);
+
+    Console.WriteLine($"Packages: {table.Packages.Count}");
+    ```
+  </Step>
+
+  <Step title="Create an ArscEditor">
+    Wrap the `ResourceTable` in an `ArscEditor` to get access to the high-level string search and replace methods.
+
+    ```csharp
+    ArscEditor editor = new ArscEditor(table);
+    ```
+  </Step>
+
+  <Step title="Find string resources by value">
+    `FindStringsByValue` searches the global string pool and returns the resource IDs of every string entry whose resolved value matches the search text.
+
+    ```csharp
+    foreach (uint resId in editor.FindStringsByValue("Hello, world!"))
+    {
+        Console.WriteLine($"Found at resource ID: 0x{resId:X8}");
+    }
+    ```
+  </Step>
+
+  <Step title="Replace a string value">
+    `SetStringValue` updates every configuration that contains the given resource ID. Pass an optional `configQualifier` to restrict the change to a single locale.
+
+    ```csharp
+    // Replace in all configurations
+    uint targetId = 0x7F040012;
+    int updated = editor.SetStringValue(targetId, "Hello, Slothful!");
+
+    Console.WriteLine($"Updated {updated} configuration(s).");
+    ```
+
+    To replace only the default (unqualified) configuration and leave translated values intact:
+
+    ```csharp
+    editor.SetStringValue(targetId, "Hello, Slothful!", configQualifier: "(default)");
+    ```
+  </Step>
+
+  <Step title="Enumerate all strings">
+    Use `EnumerateStrings` to iterate over every named string resource across all packages and configurations — useful for auditing or bulk replacement.
+
+    ```csharp
+    foreach (var (resId, keyName, config, value) in editor.EnumerateStrings())
+    {
+        Console.WriteLine($"[{config}] {keyName} (0x{resId:X8}) = {value}");
+    }
+    ```
+  </Step>
+
+  <Step title="Write the modified table back to disk">
+    Pass the `ResourceTable` to `ArscWriter.Write` to get a serialized byte array, then write it back to disk.
+
+    ```csharp
+    byte[] patched = ArscWriter.Write(table);
+    File.WriteAllBytes("resources_patched.arsc", patched);
+    ```
+  </Step>
+</Steps>
+
+## Putting it together
+
+The example below shows both workflows end-to-end in a single program:
+
+```csharp
+using DexLib;
+using ArscLib;
+
+// --- DEX workflow ---
+DexFile dex = DexFile.ReadFrom("classes.dex");
+
+DexClass? main = dex.FindClass("com.example.app.MainActivity");
+Console.WriteLine($"Found class: {main?.ClassName}");
+
+dex.RenameClass("Lcom/example/app/OldName;", "Lcom/example/app/NewName;");
+dex.WriteTo("classes_patched.dex");
+
+// --- ARSC workflow ---
+ResourceTable table = ArscReader.Read(File.ReadAllBytes("resources.arsc"));
+ArscEditor editor = new ArscEditor(table);
+
+foreach (uint id in editor.FindStringsByValue("Cancel"))
+    editor.SetStringValue(id, "Go back");
+
+File.WriteAllBytes("resources_patched.arsc", ArscWriter.Write(table));
+```
 
 ## Next steps
 
-Now that you have your docs running, explore these key features:
-
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="DEX classes, methods, and fields" icon="file-code" href="/dex/classes-methods-fields">
+    Learn the full class model and how to add, remove, and inspect members
+  </Card>
+  <Card title="DEX builder" icon="hammer" href="/dex/builder">
+    Construct a valid DEX file from scratch with the fluent builder API
+  </Card>
+  <Card title="ARSC editor" icon="pen-to-square" href="/arsc/editor">
+    Full reference for all ArscEditor methods
+  </Card>
+  <Card title="Localization guide" icon="globe" href="/guides/localization">
+    Enumerate strings by language qualifier and patch specific locales
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

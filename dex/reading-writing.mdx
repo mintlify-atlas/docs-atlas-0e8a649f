@@ -1,0 +1,169 @@
+---
+title: "Reading and writing DEX files with Slothful"
+description: "Load DEX files from a path, stream, or byte array, make in-memory changes, and serialize back with correct Adler-32 and SHA-1 checksums."
+---
+
+Slothful provides three ways to read a DEX file and three matching ways to write one back. The reader validates the magic bytes, detects endianness, and builds a complete `DexFile` object graph. The writer rebuilds all internal pools from the class definitions, recomputes the Adler-32 checksum and SHA-1 signature, and emits a well-formed binary that passes `dexdump` verification.
+
+## Reading a DEX file
+
+<Tabs>
+  <Tab title="From a file path">
+    Pass the path to `DexFile.ReadFrom(string)`. The method opens the file, reads it, and closes it before returning.
+
+    ```csharp
+    DexFile dex = DexFile.ReadFrom("classes.dex");
+    ```
+  </Tab>
+  <Tab title="From a stream">
+    Pass any seekable `Stream` to `DexFile.ReadFrom(Stream)`. The stream must support `CanSeek`; a `MemoryStream` or `FileStream` both work. The stream is left open after reading.
+
+    ```csharp
+    using FileStream fs = File.OpenRead("classes.dex");
+    DexFile dex = DexFile.ReadFrom(fs);
+    ```
+  </Tab>
+  <Tab title="From a byte array">
+    Pass a `byte[]` directly to `DexFile.ReadFrom(byte[])`. This is useful when you have already extracted the DEX bytes from a ZIP/APK archive.
+
+    ```csharp
+    byte[] dexBytes = File.ReadAllBytes("classes.dex");
+    DexFile dex = DexFile.ReadFrom(dexBytes);
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+`DexFile.ReadFrom(Stream)` requires a seekable stream and will throw `ArgumentException` if `stream.CanSeek` is `false`. The byte-array and file-path overloads handle seekability internally. If you receive a non-seekable stream (for example, from a network response), copy it into a `MemoryStream` first.
+</Note>
+
+## Creating a new empty DEX file
+
+Use `DexFile.Create` to produce an empty file with no classes. You can then populate it manually or hand it to `DexFileBuilder`.
+
+```csharp
+// Creates a version 035 file — the default
+DexFile dex = DexFile.Create();
+
+// Specify a different version
+DexFile dex038 = DexFile.Create("038");
+```
+
+## Writing a DEX file
+
+<Tabs>
+  <Tab title="To a file path">
+    Pass the output path to `WriteTo(string)`. The file is created or overwritten.
+
+    ```csharp
+    dex.WriteTo("classes_modified.dex");
+    ```
+  </Tab>
+  <Tab title="To a stream">
+    Pass any writable `Stream` to `WriteTo(Stream)`. The writer appends to the current position and leaves the stream open.
+
+    ```csharp
+    using FileStream fs = File.Create("output.dex");
+    dex.WriteTo(fs);
+    ```
+  </Tab>
+  <Tab title="To a byte array">
+    Call `ToBytes()` to get the serialized DEX as a `byte[]`. This is convenient when you need to embed the result back into a ZIP/APK in memory.
+
+    ```csharp
+    byte[] output = dex.ToBytes();
+    ```
+  </Tab>
+</Tabs>
+
+## Full round-trip: read, modify, write
+
+The following example reads a DEX file, renames a class, and writes the result to a new file.
+
+<Steps>
+  <Step title="Read the DEX file">
+    ```csharp
+    DexFile dex = DexFile.ReadFrom("original/classes.dex");
+    Console.WriteLine($"Loaded: {dex}");
+    // DexFile v035 | 42 classes
+    ```
+  </Step>
+  <Step title="Make your changes">
+    ```csharp
+    // Rename a class — updates all cross-references automatically
+    dex.RenameClass(
+        "Lcom/example/OldName;",
+        "Lcom/example/NewName;");
+
+    // Or mutate a class directly
+    DexClass? cls = dex.FindClass("Lcom/example/Helper;");
+    if (cls is not null)
+        cls.SourceFile = "Helper.java";
+    ```
+  </Step>
+  <Step title="Write the result">
+    ```csharp
+    dex.WriteTo("patched/classes.dex");
+    Console.WriteLine("Done.");
+    ```
+  </Step>
+</Steps>
+
+## In-memory APK patching
+
+When working with APK files you typically extract the DEX bytes from the ZIP archive, modify them, and write them back. `ReadFrom(byte[])` and `ToBytes()` fit naturally into this workflow.
+
+```csharp
+using System.IO.Compression;
+
+using ZipArchive apk = ZipFile.Open("app.apk", ZipArchiveMode.Update);
+
+ZipArchiveEntry entry = apk.GetEntry("classes.dex")
+    ?? throw new FileNotFoundException("classes.dex not found in APK");
+
+// Read
+byte[] original;
+using (var ms = new MemoryStream())
+{
+    using Stream s = entry.Open();
+    s.CopyTo(ms);
+    original = ms.ToArray();
+}
+
+DexFile dex = DexFile.ReadFrom(original);
+
+// Modify
+dex.RenameClass("Lcom/old/Pkg;", "Lcom/new/Pkg;");
+
+// Write back
+byte[] patched = dex.ToBytes();
+entry.Delete();
+ZipArchiveEntry newEntry = apk.CreateEntry("classes.dex");
+using Stream ws = newEntry.Open();
+ws.Write(patched);
+```
+
+<Warning>
+The writer recomputes the DEX checksum and SHA-1 signature automatically, but it does not re-sign the APK. You must re-sign the APK with `apksigner` or a similar tool before installing it on a device or uploading it to a store.
+</Warning>
+
+<Note>
+The current DEX writer does not serialize annotation directories. Annotations present on classes, methods, and fields when the file was read are preserved in the in-memory model, but they will not be written to the output binary. If your use case depends on preserving annotations, patch `Insns` directly and keep the original binary for the annotation data.
+</Note>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DEX overview" icon="file-code" href="/dex/overview">
+    The DexFile object model and key types
+  </Card>
+  <Card title="Classes, methods, and fields" icon="list" href="/dex/classes-methods-fields">
+    Search, add, remove, and rename classes
+  </Card>
+  <Card title="Builder" icon="hammer" href="/dex/builder">
+    Construct a new DEX file from scratch
+  </Card>
+  <Card title="Guide: modifying APK strings" icon="book-open" href="/guides/modifying-apk-strings">
+    End-to-end walkthrough for patching string literals in an APK
+  </Card>
+</CardGroup>

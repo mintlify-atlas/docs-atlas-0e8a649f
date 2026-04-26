@@ -1,0 +1,101 @@
+---
+title: "DEX Files: Dalvik Executable format overview"
+description: "Understand the DEX binary format and Slothful's object model — DexFile, DexClass, DexMethod, DexField, DexCode, DexType, and DexProto."
+---
+
+A DEX file (Dalvik Executable) is the bytecode format used by the Android runtime. Every APK contains one or more `.dex` files that hold the compiled Java or Kotlin classes in a compact binary layout optimized for the Dalvik and ART virtual machines. Slothful parses this binary format into a strongly-typed C# object graph you can inspect and rewrite without touching raw bytes.
+
+## The DexFile object model
+
+When you call `DexFile.ReadFrom`, Slothful builds a complete in-memory model of the file. At the top level, `DexFile` exposes the class list and the version string. Internally it maintains the five pools defined by the DEX specification, which are used during serialization — you rarely need to access these directly.
+
+```csharp
+DexFile dex = DexFile.ReadFrom("classes.dex");
+
+Console.WriteLine(dex.Version);       // e.g. "035"
+Console.WriteLine(dex.Classes.Count); // number of class definitions
+```
+
+### Internal pools
+
+`DexFile` maintains five internal (`internal`-access) pools that the serializer uses when writing the binary format:
+
+| Pool | Type | Purpose |
+|------|------|---------|
+| `StringPool` | `List<DexString>` | All string data in the file |
+| `TypePool` | `List<DexType>` | Type descriptors referenced anywhere |
+| `ProtoPool` | `List<DexProto>` | Method prototype signatures |
+| `FieldRefPool` | `List<DexFieldRef>` | Field references from bytecode |
+| `MethodRefPool` | `List<DexMethodRef>` | Method references from bytecode |
+
+These pools are `internal` — you cannot access them from consuming code. They are rebuilt automatically from `Classes` whenever you call `WriteTo` or `ToBytes`, so you can add and remove classes without managing them yourself.
+
+## Key public types
+
+### DexFile
+
+The top-level object. Holds `Classes` (a `List<DexClass>`) and the `Version` string (a three-digit string such as `"035"`, `"037"`, `"038"`, or `"039"`). Provides static factory methods for reading and a fluent API for searching and modifying classes.
+
+### DexClass
+
+Represents one class definition. Contains the class type, access flags, superclass, implemented interfaces, source file name, field lists, method lists, and annotations.
+
+```csharp
+DexClass? cls = dex.FindClass("Lcom/example/MainActivity;");
+Console.WriteLine(cls?.Type.Descriptor); // "Lcom/example/MainActivity;"
+Console.WriteLine(cls?.ClassName);       // "com.example.MainActivity"
+```
+
+### DexMethod
+
+Represents a method definition. Holds the method name, prototype (`DexProto`), access flags, optional code body (`DexCode`), and annotations. Abstract and native methods have `Code == null`.
+
+### DexField
+
+Represents a field definition. Holds the field name, type (`DexType`), access flags, an optional static initializer value (`DexEncodedValue`), and annotations.
+
+### DexCode
+
+The compiled body of a method. Contains the register counts (`RegistersSize`, `InsSize`, `OutsSize`), the raw instruction words (`Insns`), decoded instructions (`Instructions`), and exception try/catch blocks (`TryBlocks`).
+
+### DexType
+
+Wraps a JVM type descriptor string such as `"Ljava/lang/String;"`, `"I"`, or `"[B"`. The `ClassName` property converts the descriptor to dotted form (`"java.lang.String"`). Helper properties `IsObject`, `IsPrimitive`, and `IsArray` classify the type.
+
+### DexProto
+
+Describes a method prototype: a return type (`DexType`), a list of parameter types (`List<DexType>`), and a shorty descriptor string. The `ToSignature()` method returns a human-readable form such as `"(int, String) → void"`.
+
+## DEX version strings
+
+Slothful represents the DEX version as a three-digit string in `DexFile.Version`. The constants defined in `DexConstants` are:
+
+| Constant | Value |
+|----------|-------|
+| `DexConstants.Version035` | `"035\0"` |
+| `DexConstants.Version037` | `"037\0"` |
+| `DexConstants.Version038` | `"038\0"` |
+| `DexConstants.Version039` | `"039\0"` |
+
+Version `035` is compatible with all Android versions. Use `037` or later only if you need features introduced in newer runtimes.
+
+<Note>
+`DexFile.Version` strips the null terminator, so reading it back gives you `"035"` not `"035\0"`.
+</Note>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Reading and writing" icon="arrows-rotate" href="/dex/reading-writing">
+    Load DEX files from disk, streams, or byte arrays and serialize them back
+  </Card>
+  <Card title="Classes, methods, and fields" icon="list" href="/dex/classes-methods-fields">
+    Search, add, remove, and rename classes, methods, and fields
+  </Card>
+  <Card title="Bytecode" icon="microchip" href="/dex/bytecode">
+    Inspect and modify Dalvik instructions with the DexCode model
+  </Card>
+  <Card title="Builder" icon="hammer" href="/dex/builder">
+    Construct new DEX files from scratch with the fluent builder API
+  </Card>
+</CardGroup>

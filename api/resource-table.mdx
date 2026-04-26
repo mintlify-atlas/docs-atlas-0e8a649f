@@ -1,0 +1,389 @@
+---
+title: "ResourceTable Model Classes — Slothful ARSC API"
+description: "Reference for the ArscLib.Models object graph — from ResourceTable and ResourcePackage down to ResourceEntry, ResValue, StringPool, and their lookup methods."
+---
+
+The model classes in `ArscLib.Models` represent the full in-memory structure of an Android `.arsc` resource table after parsing. `ArscReader` populates this object graph and `ArscWriter` consumes it. You can read and modify these objects directly, or use `ArscEditor` for higher-level operations. Understanding the model hierarchy is important when writing custom traversal logic or inspecting resources that `ArscEditor` does not cover.
+
+The hierarchy from top to bottom is: `ResourceTable` → `ResourcePackage` → `ResourceType` → `ResourceTypeConfig` → `ResourceEntry` → `ResValue` (or `MapEntry`).
+
+---
+
+## ResourceTable
+
+**Namespace:** `ArscLib.Models`
+
+The top-level container. An `.arsc` file contains exactly one resource table, which holds a global string pool and one or more packages.
+
+<ResponseField name="GlobalStringPool" type="StringPool">
+  The shared string pool that holds all string values referenced by `ResValueType.String` entries across every package. Resource entries store an index into this pool, not the string itself.
+</ResponseField>
+
+<ResponseField name="Packages" type="List&lt;ResourcePackage&gt;">
+  All packages defined in the resource table. Most APKs have one package with ID `0x7F`. Framework resources use ID `0x01`.
+</ResponseField>
+
+### `FindPackage(byte)`
+
+Finds a package by its numeric ID.
+
+<ParamField path="id" type="byte" required>
+  The package byte, e.g. `0x7F` for application packages or `0x01` for the Android framework.
+</ParamField>
+
+<ResponseField name="returns" type="ResourcePackage?">
+  The matching package, or `null` if not found.
+</ResponseField>
+
+```csharp
+ResourcePackage? appPkg = table.FindPackage(0x7F);
+```
+
+### `FindPackage(string)`
+
+Finds a package by its fully-qualified name. The comparison is ordinal.
+
+<ParamField path="name" type="string" required>
+  The package name, e.g. `"com.example.app"`. Must not be null or whitespace.
+</ParamField>
+
+<ResponseField name="returns" type="ResourcePackage?">
+  The matching package, or `null` if not found.
+</ResponseField>
+
+```csharp
+ResourcePackage? pkg = table.FindPackage("com.example.app");
+```
+
+### `FindResource(uint)`
+
+Looks up a 32-bit resource ID and yields all entries that exist for it across every configuration. Null slots (NO_ENTRY) are excluded.
+
+<ParamField path="resourceId" type="uint" required>
+  The 32-bit Android resource ID (format `0xPPTTEEEE`).
+</ParamField>
+
+<ResponseField name="returns" type="IEnumerable&lt;(ResourceType, ResourceTypeConfig, int, ResourceEntry)&gt;">
+  A lazy sequence of tuples, one per configuration that defines this resource:
+
+  <Expandable title="tuple fields">
+    <ResponseField name="type" type="ResourceType">
+      The resource type (e.g. the `"string"` type).
+    </ResponseField>
+    <ResponseField name="config" type="ResourceTypeConfig">
+      The configuration block (contains a `ResConfig` and the entries list).
+    </ResponseField>
+    <ResponseField name="entryIndex" type="int">
+      The zero-based index of this entry within the configuration's `Entries` list.
+    </ResponseField>
+    <ResponseField name="entry" type="ResourceEntry">
+      The actual resource entry.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```csharp
+foreach (var (type, cfg, idx, entry) in table.FindResource(0x7F040001))
+{
+    Console.WriteLine($"Config: {cfg.Config}  Key index: {entry.Key}");
+}
+```
+
+---
+
+## ResourcePackage
+
+**Namespace:** `ArscLib.Models`
+
+Represents one `ResTable_package` block within the resource table. Contains the type and key string pools for this package, plus all resource types.
+
+<ResponseField name="Id" type="uint">
+  Numeric package ID. `0x7F` for app packages, `0x01` for the Android framework package.
+</ResponseField>
+
+<ResponseField name="Name" type="string">
+  The fully-qualified package name, e.g. `"com.example.app"`.
+</ResponseField>
+
+<ResponseField name="TypeStringPool" type="StringPool">
+  Contains the type names for this package, e.g. `"string"`, `"layout"`, `"drawable"`. Type IDs are 1-based indexes into this pool.
+</ResponseField>
+
+<ResponseField name="KeyStringPool" type="StringPool">
+  Contains the resource key names for this package, e.g. `"app_name"`, `"ok_button"`. `ResourceEntry.Key` is an index into this pool.
+</ResponseField>
+
+<ResponseField name="Types" type="List&lt;ResourceType&gt;">
+  All resource types in this package, ordered by type ID.
+</ResponseField>
+
+### `FindType(byte)`
+
+Finds a resource type by its 1-based type ID.
+
+<ParamField path="typeId" type="byte" required>
+  The 1-based type ID byte.
+</ParamField>
+
+<ResponseField name="returns" type="ResourceType?">
+  The matching type, or `null` if not found.
+</ResponseField>
+
+```csharp
+ResourceType? stringType = pkg.FindType(1);
+```
+
+### `FindType(string)`
+
+Finds a resource type by its name. The comparison is ordinal.
+
+<ParamField path="name" type="string" required>
+  The type name, e.g. `"string"`, `"drawable"`, `"layout"`. Must not be null or whitespace.
+</ParamField>
+
+<ResponseField name="returns" type="ResourceType?">
+  The matching type, or `null` if not found.
+</ResponseField>
+
+```csharp
+ResourceType? drawables = pkg.FindType("drawable");
+```
+
+---
+
+## ResourceType
+
+**Namespace:** `ArscLib.Models`
+
+Represents a single resource type (e.g. all `string` resources, or all `drawable` resources) across every configuration.
+
+<ResponseField name="Id" type="byte">
+  The 1-based type ID. This corresponds to the `TT` byte in the resource ID format `0xPPTTEEEE`.
+</ResponseField>
+
+<ResponseField name="Name" type="string">
+  The type name, e.g. `"string"`, `"drawable"`, `"color"`, `"layout"`.
+</ResponseField>
+
+<ResponseField name="SpecFlags" type="List&lt;uint&gt;">
+  Per-entry configuration flags from the `TypeSpec` chunk. Each element corresponds to an entry index and is a bitmask indicating which configuration dimensions differentiate this entry (e.g. language, screen density). An all-zero value means the entry is configuration-independent.
+</ResponseField>
+
+<ResponseField name="Configs" type="List&lt;ResourceTypeConfig&gt;">
+  All configuration blocks for this type. Each block corresponds to one `ResTable_type` chunk in the binary format and covers one specific set of qualifiers (e.g. default, `en`, `land`).
+</ResponseField>
+
+---
+
+## ResourceTypeConfig
+
+**Namespace:** `ArscLib.Models`
+
+A single configuration block for a resource type. Pairs a `ResConfig` (the qualifier set) with a list of entries.
+
+<ResponseField name="Config" type="ResConfig">
+  The configuration qualifiers for this block, e.g. language, region, orientation, screen density. See the `ResConfig` reference for the full field set.
+</ResponseField>
+
+<ResponseField name="Entries" type="List&lt;ResourceEntry?&gt;">
+  Resource entries indexed by their entry ID (the `EEEE` portion of the resource ID). A `null` element indicates a `NO_ENTRY` slot (`0xFFFFFFFF` in the binary format), meaning this resource has no value in this configuration.
+</ResponseField>
+
+```csharp
+// Iterate non-null entries in a configuration
+for (int i = 0; i < cfg.Entries.Count; i++)
+{
+    ResourceEntry? entry = cfg.Entries[i];
+    if (entry is null) continue; // NO_ENTRY slot
+    Console.WriteLine($"Entry {i}: key={entry.Key}");
+}
+```
+
+---
+
+## ResourceEntry
+
+**Namespace:** `ArscLib.Models`
+
+A single resource entry, which may be either a simple entry (holds a `ResValue`) or a complex (bag/map) entry (holds a list of `MapEntry` key-value pairs, used for styles and arrays).
+
+<ResponseField name="Size" type="ushort">
+  Size of the entry header on disk in bytes.
+</ResponseField>
+
+<ResponseField name="Flags" type="EntryFlags">
+  Entry flags. See `EntryFlags` below.
+</ResponseField>
+
+<ResponseField name="Key" type="uint">
+  Index into the package's `KeyStringPool`. Resolve to a name with `pkg.KeyStringPool.Get((int)entry.Key)`.
+</ResponseField>
+
+<ResponseField name="Value" type="ResValue?">
+  For simple entries: the typed resource value. `null` for complex entries.
+</ResponseField>
+
+<ResponseField name="ParentRef" type="uint">
+  For complex (bag) entries: the resource ID of the parent style or bag, or `0` if there is no parent.
+</ResponseField>
+
+<ResponseField name="MapEntries" type="List&lt;MapEntry&gt;">
+  For complex (bag) entries: the attribute key-value pairs that make up the style or array. Empty for simple entries.
+</ResponseField>
+
+<ResponseField name="IsComplex" type="bool">
+  `true` when `Flags` has `EntryFlags.Complex` set. Use this to decide whether to read `Value` or `MapEntries`.
+</ResponseField>
+
+```csharp
+if (entry.IsComplex)
+{
+    foreach (MapEntry map in entry.MapEntries)
+        Console.WriteLine($"  Attr 0x{map.Name:X8} = {map.Value.DataType}: 0x{map.Value.Data:X8}");
+}
+else if (entry.Value is not null)
+{
+    Console.WriteLine($"  Value: {entry.Value.DataType} = 0x{entry.Value.Data:X8}");
+}
+```
+
+---
+
+## MapEntry
+
+**Namespace:** `ArscLib.Models`
+
+A single key-value pair within a complex (bag) resource entry, used for styles, arrays, and similar compound resources.
+
+<ResponseField name="Name" type="uint">
+  The attribute resource ID that identifies this map key (e.g. `android:textColor` is encoded as its full resource ID).
+</ResponseField>
+
+<ResponseField name="Value" type="ResValue">
+  The typed value associated with this attribute.
+</ResponseField>
+
+---
+
+## EntryFlags enum
+
+**Namespace:** `ArscLib.Models`
+
+Flags that control how a resource entry is interpreted.
+
+| Value | Hex | Description |
+|-------|-----|-------------|
+| `None` | `0x0000` | No flags set. Simple entry with a single value. |
+| `Complex` | `0x0001` | Entry is a complex bag/map. Read `MapEntries` instead of `Value`. |
+| `Public` | `0x0002` | Entry is marked public in the package. |
+| `Weak` | `0x0004` | Entry is a weak resource that can be overridden. |
+
+---
+
+## StringPool
+
+**Namespace:** `ArscLib.Models`
+
+An in-memory representation of an Android `StringPool` chunk. The global string pool in `ResourceTable` holds value strings; the `TypeStringPool` and `KeyStringPool` in each `ResourcePackage` hold type and key name strings respectively.
+
+<ResponseField name="Strings" type="List&lt;string&gt;">
+  The ordered list of strings. Indexes into this list are used throughout the resource table — do not reorder or remove elements without updating all references.
+</ResponseField>
+
+<ResponseField name="StyleData" type="List&lt;byte[]&gt;">
+  Style span data stored as raw bytes for round-trip fidelity. Style spans are not parsed into a structured model.
+</ResponseField>
+
+<ResponseField name="Flags" type="StringPoolFlags">
+  Pool flags. See `StringPoolFlags` below.
+</ResponseField>
+
+<ResponseField name="IsUtf8" type="bool">
+  `true` when the pool uses UTF-8 encoding; `false` for UTF-16. Mirrors the `Utf8` flag in `Flags`. `ArscWriter` uses this property to choose the correct encoding when writing.
+</ResponseField>
+
+### `Get(int)`
+
+Returns the string at the given index, or `null` if the index is out of range.
+
+<ParamField path="index" type="int" required>
+  Zero-based index into the string pool.
+</ParamField>
+
+<ResponseField name="returns" type="string?">
+  The string at that index, or `null` if `index` is negative or beyond the end of the list.
+</ResponseField>
+
+```csharp
+string? name = pkg.KeyStringPool.Get((int)entry.Key);
+```
+
+### `IndexOf(string)`
+
+Returns the index of a string in the pool, or `-1` if not found. Uses `List<string>.IndexOf` which performs an ordinal comparison.
+
+<ParamField path="value" type="string" required>
+  The string to search for. Must not be null.
+</ParamField>
+
+<ResponseField name="returns" type="int">
+  Zero-based index, or `-1` if the string is not present.
+</ResponseField>
+
+```csharp
+int idx = table.GlobalStringPool.IndexOf("Hello, world!");
+if (idx >= 0)
+    Console.WriteLine($"Found at index {idx}");
+```
+
+### `Intern(string)`
+
+Adds a string to the pool if it is not already present and returns its index. If the string already exists, the existing index is returned without duplicating it.
+
+<ParamField path="value" type="string" required>
+  The string to add or find. Must not be null.
+</ParamField>
+
+<ResponseField name="returns" type="int">
+  The zero-based index of the string in the pool (existing or newly added).
+</ResponseField>
+
+```csharp
+int idx = table.GlobalStringPool.Intern("New string value");
+// Use idx to point a ResValue.Data at this string
+```
+
+---
+
+## StringPoolFlags enum
+
+**Namespace:** `ArscLib.Models`
+
+| Value | Hex | Description |
+|-------|-----|-------------|
+| `None` | `0x00000000` | No flags set. |
+| `Sorted` | `0x00000001` | Strings are sorted alphabetically (used for binary search in the Android runtime). |
+| `Utf8` | `0x00000100` | Strings are encoded in UTF-8. If not set, UTF-16 is used. |
+
+<Note>
+When you add strings to a pool with `Intern`, the `Sorted` flag is not automatically maintained. If the pool was originally sorted and binary-search lookups matter at runtime, sort the `Strings` list and update all references before writing.
+</Note>
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ResConfig and ResValue" icon="sliders" href="/api/res-config">
+    Configuration qualifiers, typed resource values, and related enums.
+  </Card>
+  <Card title="ArscEditor" icon="pen-to-square" href="/api/arsc-editor">
+    High-level methods for searching and modifying resources.
+  </Card>
+  <Card title="ArscReader and ArscWriter" icon="arrow-right-arrow-left" href="/api/arsc-reader-writer">
+    Parse and serialize resource tables.
+  </Card>
+  <Card title="ARSC resource model guide" icon="book-open" href="/arsc/resource-model">
+    Conceptual overview of how Android resource tables are structured.
+  </Card>
+</CardGroup>

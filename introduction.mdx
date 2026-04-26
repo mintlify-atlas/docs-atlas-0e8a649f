@@ -1,0 +1,72 @@
+---
+title: "Slothful: Android APK binary format library"
+description: "Learn what Slothful does, which namespaces it provides, and the key classes you'll use to read and modify DEX and ARSC binary files."
+keywords: ["slothful", "android", "apk", "dex", "arsc", "dotnet", "csharp"]
+---
+
+Slothful is a .NET 10 library that gives you a strongly-typed C# API for working with the binary formats inside Android APK files. It handles two distinct subsystems: the DEX bytecode format used to store compiled Dalvik classes and methods, and the ARSC compiled resource table format used to store strings, layouts, drawables, and other app resources.
+
+## What Slothful does
+
+Android APK files are ZIP archives that contain binary files you cannot meaningfully edit with a text editor. `classes.dex` holds compiled Dalvik bytecode in a compact binary format; `resources.arsc` holds the compiled resource table that maps resource IDs to values for every device configuration. Slothful parses both formats into typed .NET object graphs, lets you make changes in memory, and serializes the result back to a valid binary file.
+
+<CardGroup cols={2}>
+  <Card title="DEX files" icon="file-code" href="/dex/overview">
+    Read and write Dalvik Executable bytecode, classes, methods, and fields
+  </Card>
+  <Card title="ARSC resource tables" icon="table" href="/arsc/overview">
+    Parse, inspect, and modify compiled Android resource tables
+  </Card>
+</CardGroup>
+
+## The two subsystems
+
+### DEX — `DexLib` namespace
+
+The `DexLib` namespace handles Dalvik Executable (`.dex`) files. Every class compiled for Android is stored in DEX format. Slothful parses the entire file into a `DexFile` object that exposes all classes, methods, fields, and bytecode instructions.
+
+Key classes in `DexLib`:
+
+| Class | Role |
+|---|---|
+| `DexFile` | Top-level model. Holds all classes and provides I/O methods. |
+| `DexClass` | A single class definition with its methods and fields. |
+| `DexMethod` | A method with its prototype, access flags, and bytecode body. |
+| `DexField` | A field with its type, access flags, and optional initial value. |
+| `DexFileBuilder` | Fluent builder for constructing a `DexFile` from scratch. |
+
+### ARSC — `ArscLib` namespace
+
+The `ArscLib` namespace handles compiled Android resource tables (`.arsc` files). These tables contain every string, integer, color, layout reference, and drawable path that your app declares in `res/`. Each resource can have a separate value per device configuration (language, screen density, orientation, and so on).
+
+Key classes in `ArscLib`:
+
+| Class | Role |
+|---|---|
+| `ArscReader` | Static methods for parsing an `.arsc` byte array or stream into a `ResourceTable`. |
+| `ArscWriter` | Static methods for serializing a `ResourceTable` back to bytes or a stream. |
+| `ArscEditor` | High-level editor for finding and replacing string values in a `ResourceTable`. |
+| `ResourceTable` | Top-level model containing packages, types, configurations, and entries. |
+
+## Target framework
+
+<Note>
+Slothful targets **net10.0** with nullable reference types enabled and implicit usings on. The `Slothful.Common` namespace is imported globally via `GlobalUsings.cs`, so `Guard` helpers are available throughout the library without an explicit `using` statement in your own code.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="cube" href="/installation">
+    Add Slothful to your .NET project via a project reference
+  </Card>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Read a DEX file and modify a string resource in minutes
+  </Card>
+  <Card title="DEX reading and writing" icon="arrows-rotate" href="/dex/reading-writing">
+    Detailed guide to loading and saving DEX files
+  </Card>
+  <Card title="ARSC editor" icon="pen-to-square" href="/arsc/editor">
+    Find and replace string values in compiled resource tables
+  </Card>
+</CardGroup>

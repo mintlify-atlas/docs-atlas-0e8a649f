@@ -1,0 +1,179 @@
+---
+title: "Renaming a class in a DEX file with Slothful"
+description: "How to load a DEX file, rename a class using its JVM descriptor, update all cross-references automatically, and write the result back to disk."
+---
+
+Renaming a class in a Dalvik Executable file requires more than changing the class's own type descriptor — any other class in the same file that extends it or implements it as an interface must also be updated. Slothful's `RenameClass` method handles both the rename and the cross-reference updates in a single call, keeping the DEX file internally consistent. This guide shows the complete workflow.
+
+<Warning>
+`RenameClass` updates `SuperClass` and `Interfaces` references for all classes within the **same `DexFile` instance**. If you are working with a multi-dex APK (multiple `.dex` files), you must call `RenameClass` on each `DexFile` that contains classes referencing the old descriptor. External DEX files are not modified automatically.
+</Warning>
+
+## Prerequisites
+
+- Slothful referenced in your .NET project (see [Installation](/installation))
+- The DEX file you want to modify (e.g. extracted from an APK)
+- The old and new class descriptors in JVM format: `Lcom/example/OldName;`
+
+<Steps>
+  <Step title="Read the DEX file">
+    Load the DEX file with `DexFile.ReadFrom`. You can pass a file path, a `Stream`, or a `byte[]`.
+
+    ```csharp
+    using DexLib;
+
+    DexFile dex = DexFile.ReadFrom("classes.dex");
+    ```
+
+    All overloads return the same `DexFile` object — choose whichever source is convenient for your pipeline.
+  </Step>
+
+  <Step title="Verify the class exists">
+    Before renaming, confirm the class is present with `FindClass`. The method accepts either the JVM descriptor form (`Lcom/example/Foo;`) or the dotted class name form (`com.example.Foo`) — both resolve to the same class.
+
+    ```csharp
+    DexClass? cls = dex.FindClass("Lcom/example/OldName;");
+    // Equivalent:
+    // DexClass? cls = dex.FindClass("com.example.OldName");
+
+    if (cls is null)
+    {
+        Console.Error.WriteLine("Class not found.");
+        return;
+    }
+
+    Console.WriteLine($"Found: {cls.Type.Descriptor}");
+    Console.WriteLine($"  Superclass : {cls.SuperClass?.Descriptor ?? "(none)"}");
+    Console.WriteLine($"  Methods    : {cls.AllMethods.Count()}");
+    ```
+  </Step>
+
+  <Step title="Rename the class">
+    Call `RenameClass` with the old and new descriptors. Both must be in JVM format: they must start with `L` and end with `;`, with `/` as the package separator.
+
+    ```csharp
+    try
+    {
+        dex.RenameClass(
+            oldDescriptor: "Lcom/example/OldName;",
+            newDescriptor: "Lcom/example/NewName;"
+        );
+
+        Console.WriteLine("Rename succeeded.");
+    }
+    catch (KeyNotFoundException ex)
+    {
+        // Thrown when oldDescriptor is not found in this DexFile
+        Console.Error.WriteLine($"Class not found: {ex.Message}");
+    }
+    catch (InvalidOperationException ex)
+    {
+        // Thrown when a class with newDescriptor already exists
+        Console.Error.WriteLine($"Target name already taken: {ex.Message}");
+    }
+    ```
+
+    After the call returns:
+    - `cls.Type.Descriptor` is updated to the new descriptor.
+    - Every class in `dex.Classes` whose `SuperClass` was the old descriptor now points to the new one.
+    - Every `Interfaces` list entry matching the old descriptor is updated to the new descriptor.
+
+    <Note>
+    `RenameClass` only updates structural cross-references (superclass and interface lists). It does not rewrite string literals inside method bodies that happen to contain the old class name as a text constant — that would require bytecode-level edits.
+    </Note>
+  </Step>
+
+  <Step title="Write the modified DEX file back to disk">
+    Call `WriteTo` with the output path. Slothful recomputes the DEX header checksum and SHA-1 signature automatically.
+
+    ```csharp
+    dex.WriteTo("classes.dex");
+    ```
+
+    You can also write to a `Stream` or get a `byte[]` directly:
+
+    ```csharp
+    // Stream overload
+    using var fs = File.Create("classes_patched.dex");
+    dex.WriteTo(fs);
+
+    // Byte array
+    byte[] dexBytes = dex.ToBytes();
+    ```
+  </Step>
+</Steps>
+
+## Descriptor format reference
+
+DEX class descriptors follow the JVM binary name format:
+
+| Class | Descriptor |
+|---|---|
+| `com.example.Foo` | `Lcom/example/Foo;` |
+| `com.example.bar.Baz` | `Lcom/example/bar/Baz;` |
+| `java.lang.Object` | `Ljava/lang/Object;` |
+
+The rule is simple: prefix with `L`, replace `.` with `/`, and append `;`. `FindClass` accepts both forms so you never have to convert manually when searching, but `RenameClass` requires the descriptor form for both arguments.
+
+## Complete example with error handling
+
+```csharp
+using DexLib;
+
+static int RenameClassInDex(string dexPath, string oldDescriptor, string newDescriptor)
+{
+    DexFile dex;
+    try
+    {
+        dex = DexFile.ReadFrom(dexPath);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Failed to read DEX: {ex.Message}");
+        return 1;
+    }
+
+    // Verify source class exists before attempting rename
+    if (dex.FindClass(oldDescriptor) is null)
+    {
+        Console.Error.WriteLine($"Class not found: {oldDescriptor}");
+        return 2;
+    }
+
+    try
+    {
+        dex.RenameClass(oldDescriptor, newDescriptor);
+    }
+    catch (KeyNotFoundException ex)
+    {
+        Console.Error.WriteLine($"Rename failed — source not found: {ex.Message}");
+        return 3;
+    }
+    catch (InvalidOperationException ex)
+    {
+        Console.Error.WriteLine($"Rename failed — target already exists: {ex.Message}");
+        return 4;
+    }
+
+    dex.WriteTo(dexPath);
+    Console.WriteLine($"Renamed {oldDescriptor} → {newDescriptor}");
+    return 0;
+}
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DEX classes, methods, and fields" icon="file-code" href="/dex/classes-methods-fields">
+    Working with the DexClass, DexMethod, and DexField models
+  </Card>
+  <Card title="Reading and writing DEX" icon="arrows-rotate" href="/dex/reading-writing">
+    DexFile.ReadFrom and WriteTo details
+  </Card>
+  <Card title="DexFile API reference" icon="book" href="/api/dex-file">
+    Full API reference for DexFile
+  </Card>
+  <Card title="DexClass API reference" icon="book" href="/api/dex-class">
+    Full API reference for DexClass
+  </Card>
+</CardGroup>

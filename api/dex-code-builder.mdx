@@ -1,0 +1,332 @@
+---
+title: "DexCodeBuilder — Slothful Dalvik bytecode builder"
+description: "Reference for DexCodeBuilder: register layout configuration, all supported Dalvik instruction emitters, EmitRaw for advanced use, and the Build method."
+---
+
+`DexCodeBuilder` constructs the `DexCode` body of a method by emitting Dalvik bytecode instruction words. You never call it directly — you receive an instance via the `WithBody` callback on `DexMethodBuilder`. Each instruction emitter appends one or more 16-bit code units to an internal buffer, and `Build()` assembles them into a `DexCode` object with the correct register sizes and a decoded instruction list.
+
+`DexCodeBuilder` is in the `DexLib.Builders` namespace. The `DexCode` it produces and its associated types are in `DexLib.Models`.
+
+---
+
+## Usage pattern
+
+```csharp
+DexFileBuilder.Create()
+    .DefineClass("Lcom/example/Counter;")
+        .DefineMethod("getOne", AccessFlags.Public)
+            .WithReturnType("I")
+            .WithBody(code => code
+                .WithRegisters(total: 2, ins: 1, outs: 0)
+                .Const4(0, 1)
+                .Return(0))
+            .Add()
+        .BuildClass()
+    .Build();
+```
+
+---
+
+## Register layout
+
+### `WithRegisters(ushort total, ushort ins = 0, ushort outs = 0)`
+
+Configures the register frame for the method. Call this before emitting instructions. If you do not call it, the defaults are `total = 4`, `ins = 0`, `outs = 0`.
+
+<ParamField path="total" type="ushort" required>
+  Total number of registers available in the method frame, including parameter registers. Must be large enough to hold all locals and incoming arguments.
+</ParamField>
+
+<ParamField path="ins" type="ushort" default="0">
+  Number of registers that receive incoming arguments. For instance methods, `this` counts as one incoming register. These occupy the *last* `ins` slots of the frame (i.e. registers `total - ins` through `total - 1`).
+</ParamField>
+
+<ParamField path="outs" type="ushort" default="0">
+  Maximum number of argument registers consumed by any outgoing `invoke-*` instruction in this method body.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">
+  The same builder for chaining.
+</ResponseField>
+
+```csharp
+// Static method with no parameters, 4 local registers
+code.WithRegisters(total: 4)
+
+// Instance method with one int parameter, one local
+code.WithRegisters(total: 3, ins: 2)  // v0 = local, v1 = this, v2 = int arg
+```
+
+<Note>
+  The Dalvik calling convention places incoming argument registers at the *high* end of the register range, not the low end.
+</Note>
+
+---
+
+## Instruction emitters
+
+Every emitter appends one or more 16-bit words to the instruction buffer and returns `this` for chaining.
+
+### `ReturnVoid()`
+
+Emits `return-void` (opcode `0x0E`). Use this to terminate a `void` method.
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+code.ReturnVoid()
+```
+
+---
+
+### `Return(byte reg)`
+
+Emits `return vAA` (opcode `0x0F`). Returns the value in a single 32-bit register. For `long`/`double` use the corresponding raw opcodes via `EmitRaw`.
+
+<ParamField path="reg" type="byte" required>
+  Register number holding the return value.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+code.Const4(0, 42)
+    .Return(0)
+```
+
+---
+
+### `Const4(byte dest, int value)`
+
+Emits `const/4 vA, #+B` (opcode `0x12`). Loads a 4-bit sign-extended literal (`-8` to `+7`) into a register. Fits in a single 16-bit instruction word.
+
+<ParamField path="dest" type="byte" required>
+  Destination register (4-bit; registers 0–15 only).
+</ParamField>
+
+<ParamField path="value" type="int" required>
+  Literal value. Only the low 4 bits are used; values outside `[-8, 7]` are silently masked.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+code.Const4(0, 1)   // v0 = 1
+```
+
+---
+
+### `Const16(byte dest, short value)`
+
+Emits `const/16 vAA, #+BBBB` (opcode `0x13`). Loads a 16-bit sign-extended literal. Emits 2 code units.
+
+<ParamField path="dest" type="byte" required>
+  Destination register (8-bit).
+</ParamField>
+
+<ParamField path="value" type="short" required>
+  16-bit literal.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+code.Const16(0, 1000)   // v0 = 1000
+```
+
+---
+
+### `Const(byte dest, int value)`
+
+Emits `const vAA, #+BBBBBBBB` (opcode `0x14`). Loads a full 32-bit literal. Emits 3 code units.
+
+<ParamField path="dest" type="byte" required>
+  Destination register.
+</ParamField>
+
+<ParamField path="value" type="int" required>
+  Full 32-bit literal.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+code.Const(0, 0x7FFFFFFF)
+```
+
+---
+
+### `Move(byte dest, byte src)`
+
+Emits `move vA, vB` (opcode `0x01`). Copies the value from one 4-bit register to another. Both registers must be in the range 0–15.
+
+<ParamField path="dest" type="byte" required>
+  Destination register (4-bit).
+</ParamField>
+
+<ParamField path="src" type="byte" required>
+  Source register (4-bit).
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+code.Move(1, 0)   // v1 = v0
+```
+
+---
+
+### `Goto(sbyte offset)`
+
+Emits `goto +AA` (opcode `0x28`). Performs an unconditional branch by the given signed 8-bit offset in code units relative to the current instruction.
+
+<ParamField path="offset" type="sbyte" required>
+  Signed branch offset in code units, range `[-128, 127]`. Negative values branch backwards.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+<Warning>
+  The offset is relative to the current instruction. Calculating correct backward offsets requires knowing the exact code-unit positions of prior instructions. For complex control flow, consider using `EmitRaw` with manually calculated offsets, or construct the `DexCode` object directly.
+</Warning>
+
+---
+
+### `Nop()`
+
+Emits `nop` (opcode `0x00`). A single code-unit no-operation. Useful for padding or alignment.
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+---
+
+### `MonitorEnter(byte reg)`
+
+Emits `monitor-enter vAA` (opcode `0x1D`). Acquires the monitor of the object in `reg`. Must be paired with `MonitorExit`.
+
+<ParamField path="reg" type="byte" required>
+  Register holding the object reference.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+---
+
+### `MonitorExit(byte reg)`
+
+Emits `monitor-exit vAA` (opcode `0x1E`). Releases the monitor acquired by `MonitorEnter`.
+
+<ParamField path="reg" type="byte" required>
+  Register holding the object reference. Must be the same register passed to the corresponding `MonitorEnter`.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+```csharp
+// Simplified synchronized block skeleton
+code.WithRegisters(2, ins: 1)
+    .MonitorEnter(1)     // acquire on 'this'
+    .Nop()               // body placeholder
+    .MonitorExit(1)      // release
+    .ReturnVoid()
+```
+
+---
+
+### `EmitRaw(ushort word)`
+
+Appends a raw 16-bit instruction word directly to the buffer without any encoding or validation.
+
+<ParamField path="word" type="ushort" required>
+  A 16-bit Dalvik code unit. The low byte is the opcode; the high byte carries the first operand for most formats.
+</ParamField>
+
+<ResponseField name="returns" type="DexCodeBuilder">The same builder for chaining.</ResponseField>
+
+<Warning>
+  `EmitRaw` is intended for advanced users who need to emit opcodes not yet covered by the typed emitters. You are responsible for providing correctly encoded words and for emitting multi-word instructions in the right order. Malformed instructions will cause runtime verification errors on Android.
+</Warning>
+
+```csharp
+// Manually emit: return-object v0  (opcode 0x11, register 0)
+code.EmitRaw(0x0011);
+```
+
+---
+
+## `Build()`
+
+Assembles the accumulated instruction words into a `DexCode` object and decodes the buffer into a `DexInstruction` list.
+
+<ResponseField name="returns" type="DexCode">
+  A `DexCode` with the following fields set:
+
+  <Expandable title="DexCode fields">
+    <ResponseField name="RegistersSize" type="ushort">
+      Value passed to `WithRegisters(total, ...)`. Default `4`.
+    </ResponseField>
+    <ResponseField name="InsSize" type="ushort">
+      Value passed to `WithRegisters(..., ins, ...)`. Default `0`.
+    </ResponseField>
+    <ResponseField name="OutsSize" type="ushort">
+      Value passed to `WithRegisters(..., ..., outs)`. Default `0`.
+    </ResponseField>
+    <ResponseField name="Insns" type="ushort[]">
+      Raw code-unit array as emitted.
+    </ResponseField>
+    <ResponseField name="Instructions" type="List&lt;DexInstruction&gt;">
+      Decoded instruction list. Each entry records the `Opcode`, raw `Words`, and `Offset`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+You do not normally call `Build()` yourself — `DexMethodBuilder.WithBody` calls it automatically when the callback returns.
+
+```csharp
+// Calling Build() directly (advanced scenario):
+var cb = new DexCodeBuilder();
+cb.WithRegisters(4).Const4(0, 7).Return(0);
+DexCode code = cb.Build();
+```
+
+---
+
+## Complete example
+
+```csharp
+DexFile dex = DexFileBuilder.Create("035")
+    .DefineClass("Lcom/example/MathHelper;", AccessFlags.Public)
+        .WithSuperClass("Ljava/lang/Object;")
+        .DefineMethod("addOne", AccessFlags.Public | AccessFlags.Static)
+            .WithReturnType("I")
+            .WithParameter("I")
+            .WithBody(code => code
+                // 2 registers: v0 = local result, v1 = incoming int argument
+                .WithRegisters(total: 2, ins: 1, outs: 0)
+                .Const4(0, 1)          // v0 = 1
+                // Dalvik has no add-int/lit8 emitter here; use EmitRaw for add-int/2addr
+                // or emit the full add-int: opcode 0x90, dest|src1 in high byte, src2 next word
+                .EmitRaw(0x9000)       // add-int v0, v0, v1 — low word
+                .EmitRaw(0x0100)       //   operand word: vB=v0, vC=v1
+                .Return(0))
+            .Add()
+        .BuildClass()
+    .Build();
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DexFileBuilder" icon="hammer" href="/api/dex-builder">
+    Fluent builder API for classes, methods, and fields
+  </Card>
+  <Card title="DexMethod and DexField" icon="code" href="/api/dex-method-field">
+    DexCode model, DexInstruction, and method properties
+  </Card>
+  <Card title="DEX bytecode guide" icon="book" href="/dex/bytecode">
+    Introduction to Dalvik registers and the opcode set
+  </Card>
+  <Card title="DexFile" icon="file-code" href="/api/dex-file">
+    Load and save DEX files
+  </Card>
+</CardGroup>

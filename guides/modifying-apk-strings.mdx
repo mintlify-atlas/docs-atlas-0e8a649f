@@ -1,0 +1,157 @@
+---
+title: "Modifying APK string resources with Slothful"
+description: "Step-by-step guide to extracting resources.arsc from an APK, replacing string values using ArscEditor, and writing the patched file back."
+---
+
+Android APKs store all compiled string resources in a binary file called `resources.arsc`. Slothful lets you parse that file into a typed model, locate strings by value or resource key, replace their content, and serialize the result back to bytes — without touching anything else in the APK. This guide walks through the full workflow from extraction to re-packaging.
+
+<Warning>
+`SetStringValue` updates the string at the **entry level**: it rewrites the global string pool index stored in each matching `ResourceEntry`. If multiple entries share the same pool slot (e.g. a translated string that happens to be identical to the default), only entries that also match the optional `configQualifier` filter are updated. Use `ReplaceInGlobalPool` when you want a single pool-wide replacement that affects every entry pointing at that slot.
+</Warning>
+
+## Prerequisites
+
+- Slothful referenced in your .NET project (see [Installation](/installation))
+- A tool that can open ZIP/APK archives — for example `System.IO.Compression.ZipFile` from the .NET BCL
+
+<Steps>
+  <Step title="Extract resources.arsc from the APK">
+    An APK is a ZIP archive. Use `ZipFile` (part of `System.IO.Compression`) to pull out `resources.arsc` as a byte array. Slothful does not handle APK/ZIP I/O itself.
+
+    ```csharp
+    using System.IO.Compression;
+
+    byte[] arscBytes;
+    using (var apk = ZipFile.OpenRead("MyApp.apk"))
+    {
+        var entry = apk.GetEntry("resources.arsc")
+            ?? throw new FileNotFoundException("resources.arsc not found in APK");
+
+        using var stream = entry.Open();
+        using var ms = new MemoryStream();
+        stream.CopyTo(ms);
+        arscBytes = ms.ToArray();
+    }
+    ```
+  </Step>
+
+  <Step title="Parse the resource table">
+    Pass the byte array to `ArscReader.Read`. It returns a `ResourceTable` containing all packages, types, configurations, and entries.
+
+    ```csharp
+    using ArscLib;
+
+    ResourceTable table = ArscReader.Read(arscBytes);
+    ```
+  </Step>
+
+  <Step title="Create an ArscEditor">
+    Wrap the `ResourceTable` in an `ArscEditor`. The editor provides the high-level methods for finding and modifying string resources.
+
+    ```csharp
+    var editor = new ArscEditor(table);
+    ```
+  </Step>
+
+  <Step title="Find the string you want to replace">
+    You can locate strings in two ways:
+
+    **Option A — Search by current value.** `FindStringsByValue` scans all string entries and returns the resource IDs of any whose resolved value matches the search string.
+
+    ```csharp
+    IEnumerable<uint> ids = editor.FindStringsByValue("Submit");
+
+    foreach (uint id in ids)
+    {
+        Console.WriteLine($"Found resource 0x{id:X8}");
+    }
+    ```
+
+    **Option B — Enumerate all strings.** `EnumerateStrings` yields every string entry together with its resource ID, key name, configuration qualifier, and resolved value. Use this when you need to inspect the full table or filter by key name.
+
+    ```csharp
+    foreach (var (resourceId, keyName, configQualifier, value) in editor.EnumerateStrings())
+    {
+        Console.WriteLine($"0x{resourceId:X8}  [{configQualifier}]  {keyName} = {value}");
+    }
+    ```
+  </Step>
+
+  <Step title="Replace the string value">
+    Call `SetStringValue` with the resource ID and the new string. The method interns the new value in the global string pool and updates every matching entry. It returns the number of entries changed.
+
+    ```csharp
+    uint targetId = 0x7F040001; // resource ID from the search above
+
+    int updated = editor.SetStringValue(targetId, "Send");
+    Console.WriteLine($"Updated {updated} entry(s).");
+    ```
+
+    To update only a specific locale or configuration, pass the optional `configQualifier` parameter — for example `"en"` or `"en-rUS"`. The qualifier string format is described in [Localization](/guides/localization).
+
+    ```csharp
+    // Update only the default-locale entry
+    editor.SetStringValue(targetId, "Send", configQualifier: "(default)");
+    ```
+  </Step>
+
+  <Step title="Serialize the modified table">
+    `ArscWriter.Write` serializes the entire `ResourceTable` back to a byte array, preserving the binary layout of all unchanged data.
+
+    ```csharp
+    byte[] patchedArsc = ArscWriter.Write(table);
+    ```
+  </Step>
+
+  <Step title="Put resources.arsc back in the APK">
+    Open the APK in update mode and replace the existing `resources.arsc` entry. Note that re-signing the APK is outside Slothful's scope.
+
+    ```csharp
+    using (var apk = ZipFile.Open("MyApp.apk", ZipArchiveMode.Update))
+    {
+        // Remove the old entry
+        apk.GetEntry("resources.arsc")?.Delete();
+
+        // Write the patched bytes
+        var newEntry = apk.CreateEntry("resources.arsc", CompressionLevel.NoCompression);
+        using var writer = newEntry.Open();
+        writer.Write(patchedArsc, 0, patchedArsc.Length);
+    }
+    ```
+
+    <Note>
+    Android requires `resources.arsc` to be stored uncompressed (`CompressionLevel.NoCompression`) inside the APK. Some toolchains also require alignment to 4-byte boundaries via `zipalign` before the APK can be installed.
+    </Note>
+  </Step>
+</Steps>
+
+## Bulk replacement with ReplaceInGlobalPool
+
+When you need to replace a string that appears in many resources at once — for example a brand name used across dozens of entries — `ReplaceInGlobalPool` is more efficient. It mutates the string pool directly and returns the index of the modified slot.
+
+```csharp
+// Replaces every resource that points at this pool slot in a single call
+editor.ReplaceInGlobalPool("OldBrandName", "NewBrandName");
+byte[] patched = ArscWriter.Write(table);
+```
+
+<Tip>
+`ReplaceInGlobalPool` is a pool-level operation: it changes the string at the shared pool index, so every resource entry that happens to reference the same index is updated automatically. Use it when a simple global find-and-replace is what you want. Use `SetStringValue` with a `configQualifier` when you need per-resource or per-locale precision.
+</Tip>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ARSC editor API" icon="wrench" href="/arsc/editor">
+    Full reference for ArscEditor methods and return types
+  </Card>
+  <Card title="Localization" icon="globe" href="/guides/localization">
+    Enumerate and patch strings by locale qualifier
+  </Card>
+  <Card title="Reading and writing ARSC" icon="arrows-rotate" href="/arsc/reading-writing">
+    ArscReader and ArscWriter low-level details
+  </Card>
+  <Card title="Resource model" icon="table" href="/arsc/resource-model">
+    ResourceTable, ResourcePackage, and ResourceType structures
+  </Card>
+</CardGroup>

@@ -1,0 +1,301 @@
+---
+title: "DexFile class — Slothful DEX API complete reference"
+description: "Complete reference for the DexFile class: static factory methods, I/O overloads, class lookup, mutation helpers, and the Version property."
+---
+
+`DexFile` is the top-level object for every DEX operation in Slothful. You create or load one instance, make changes to its `Classes` collection through the high-level helpers, and then serialize it back to disk, a stream, or a byte array. Internally the class manages string, type, prototype, and method-reference pools so you never have to touch them directly.
+
+## Properties
+
+<ResponseField name="Classes" type="List&lt;DexClass&gt;">
+  All class definitions present in this DEX file. You can iterate, filter, or modify the list directly, but prefer the helper methods (`AddClass`, `RemoveClass`, `RenameClass`) to keep cross-references consistent.
+</ResponseField>
+
+<ResponseField name="Version" type="string">
+  The three-digit DEX format version string, for example `"035"`. The getter strips the trailing null byte stored in the binary header. The setter validates that the value is exactly three ASCII digits and raises `ArgumentException` otherwise.
+
+  Supported versions defined in `DexConstants`: `"035"`, `"037"`, `"038"`, `"039"`.
+</ResponseField>
+
+## Static factory methods
+
+### `ReadFrom(string path)`
+
+Reads a DEX file from the file system.
+
+<ParamField path="path" type="string" required>
+  Absolute or relative path to the `.dex` file. Must not be null or whitespace.
+</ParamField>
+
+```csharp
+DexFile dex = DexFile.ReadFrom("classes.dex");
+```
+
+---
+
+### `ReadFrom(Stream stream)`
+
+Reads a DEX file from a seekable stream. Useful when you have already opened the stream or are extracting from a ZIP/APK.
+
+<ParamField path="stream" type="Stream" required>
+  A readable, seekable stream positioned at the start of the DEX data. Must not be null.
+</ParamField>
+
+```csharp
+using var apk = ZipFile.OpenRead("app.apk");
+var entry = apk.GetEntry("classes.dex")!;
+using var stream = entry.Open();
+// ZipArchiveEntry streams are not seekable — copy to MemoryStream first
+using var ms = new MemoryStream();
+stream.CopyTo(ms);
+ms.Position = 0;
+DexFile dex = DexFile.ReadFrom(ms);
+```
+
+<Warning>
+  The stream must be seekable. Wrap non-seekable streams (such as `ZipArchiveEntry` streams) in a `MemoryStream` before passing them.
+</Warning>
+
+---
+
+### `ReadFrom(byte[] bytes)`
+
+Parses a DEX file from an in-memory byte array. Internally wraps the array in a `MemoryStream`.
+
+<ParamField path="bytes" type="byte[]" required>
+  Raw DEX bytes. Must not be null.
+</ParamField>
+
+```csharp
+byte[] raw = File.ReadAllBytes("classes.dex");
+DexFile dex = DexFile.ReadFrom(raw);
+```
+
+---
+
+### `Create(string version = "035")`
+
+Creates a new, empty DEX file with no classes.
+
+<ParamField path="version" type="string" default="035">
+  Three-digit DEX version string. Defaults to `"035"`, which is compatible with Android 4.0 and later.
+</ParamField>
+
+```csharp
+DexFile dex = DexFile.Create();          // version "035"
+DexFile dex038 = DexFile.Create("038");  // Android 8.0+
+```
+
+## Instance methods
+
+### `WriteTo(string path)`
+
+Serializes this DEX file to the file system, creating or overwriting the file at the given path. Recomputes the Adler-32 checksum and SHA-1 signature. Rebuilds all internal pools from `Classes`.
+
+<ParamField path="path" type="string" required>
+  Destination file path. Must not be null or whitespace.
+</ParamField>
+
+<Note>
+  The writer does not serialize annotation directories. Annotations stored in memory are not written to the output binary.
+</Note>
+
+```csharp
+dex.WriteTo("output/classes.dex");
+```
+
+---
+
+### `WriteTo(Stream stream)`
+
+Writes the serialized DEX data into an existing stream.
+
+<ParamField path="stream" type="Stream" required>
+  A writable stream. Must not be null.
+</ParamField>
+
+```csharp
+using var fs = File.Create("classes.dex");
+dex.WriteTo(fs);
+```
+
+---
+
+### `ToBytes()`
+
+Serializes this DEX file to a `byte[]`. Equivalent to writing to a `MemoryStream` and calling `ToArray()`.
+
+<ResponseField name="returns" type="byte[]">
+  The complete, valid DEX binary including recalculated checksums and SHA-1 signature.
+</ResponseField>
+
+```csharp
+byte[] bytes = dex.ToBytes();
+```
+
+---
+
+### `FindClass(string name)`
+
+Searches `Classes` by descriptor or dotted class name.
+
+<ParamField path="name" type="string" required>
+  Either a JVM descriptor (`"Lcom/example/Foo;"`) or a dotted class name (`"com.example.Foo"`). The method converts dotted names to descriptor form automatically.
+</ParamField>
+
+<ResponseField name="returns" type="DexClass?">
+  The matching `DexClass`, or `null` if no class with that descriptor is found.
+</ResponseField>
+
+```csharp
+// Both forms are equivalent:
+DexClass? cls = dex.FindClass("Lcom/example/Foo;");
+DexClass? cls2 = dex.FindClass("com.example.Foo");
+```
+
+---
+
+### `FindMethods(string methodName)`
+
+Returns every method across all classes whose name exactly matches `methodName`.
+
+<ParamField path="methodName" type="string" required>
+  The unqualified method name, e.g. `"onCreate"`. Must not be null or whitespace.
+</ParamField>
+
+<ResponseField name="returns" type="IEnumerable&lt;(DexClass Class, DexMethod Method)&gt;">
+  A sequence of `(DexClass, DexMethod)` tuples. Empty if no match is found.
+</ResponseField>
+
+```csharp
+foreach (var (cls, method) in dex.FindMethods("onCreate"))
+{
+    Console.WriteLine($"{cls.ClassName}.{method.Name}");
+}
+```
+
+---
+
+### `FindFields(string fieldName)`
+
+Returns every field across all classes whose name exactly matches `fieldName`.
+
+<ParamField path="fieldName" type="string" required>
+  The unqualified field name. Must not be null or whitespace.
+</ParamField>
+
+<ResponseField name="returns" type="IEnumerable&lt;(DexClass Class, DexField Field)&gt;">
+  A sequence of `(DexClass, DexField)` tuples. Empty if no match is found.
+</ResponseField>
+
+```csharp
+foreach (var (cls, field) in dex.FindFields("TAG"))
+{
+    Console.WriteLine($"{cls.ClassName}.{field.Name} : {field.Type.Descriptor}");
+}
+```
+
+---
+
+### `AddClass(string descriptor, AccessFlags flags, string? superClass)`
+
+Adds a new, empty class definition to this DEX file.
+
+<ParamField path="descriptor" type="string" required>
+  JVM class descriptor in `L...;` form, e.g. `"Lcom/example/NewClass;"`. Dotted names are not accepted here.
+</ParamField>
+
+<ParamField path="flags" type="AccessFlags" default="AccessFlags.Public">
+  Access flags for the class. Defaults to `Public`.
+</ParamField>
+
+<ParamField path="superClass" type="string?" default="Ljava/lang/Object;">
+  Descriptor of the superclass. Pass `null` only when defining `java.lang.Object` itself.
+</ParamField>
+
+<ResponseField name="returns" type="DexClass">
+  The newly created and already-registered `DexClass`.
+</ResponseField>
+
+```csharp
+DexClass cls = dex.AddClass(
+    "Lcom/example/Greeter;",
+    AccessFlags.Public,
+    "Ljava/lang/Object;");
+```
+
+---
+
+### `RemoveClass(string descriptor)`
+
+Removes a class from this DEX file.
+
+<ParamField path="descriptor" type="string" required>
+  JVM descriptor or dotted name of the class to remove.
+</ParamField>
+
+<ResponseField name="returns" type="bool">
+  `true` if the class was found and removed; `false` if no class with that descriptor existed.
+</ResponseField>
+
+```csharp
+bool removed = dex.RemoveClass("Lcom/example/OldClass;");
+```
+
+---
+
+### `RenameClass(string oldDescriptor, string newDescriptor)`
+
+Renames a class and updates all cross-references throughout the file, including superclass and interface references in every other class.
+
+<ParamField path="oldDescriptor" type="string" required>
+  Existing JVM descriptor of the class to rename. Must be in `L...;` form.
+</ParamField>
+
+<ParamField path="newDescriptor" type="string" required>
+  New JVM descriptor. Must be in `L...;` form and must not already be in use.
+</ParamField>
+
+<Warning>
+  Throws `KeyNotFoundException` if `oldDescriptor` is not found. Throws `InvalidOperationException` if a class with `newDescriptor` already exists.
+</Warning>
+
+```csharp
+dex.RenameClass(
+    "Lcom/example/OldName;",
+    "Lcom/example/NewName;");
+```
+
+---
+
+### `AllStringLiterals()`
+
+Returns all distinct string values referenced in the DEX string pool.
+
+<ResponseField name="returns" type="IEnumerable&lt;string&gt;">
+  Deduplicated strings using ordinal comparison. The order is not guaranteed.
+</ResponseField>
+
+```csharp
+foreach (string literal in dex.AllStringLiterals())
+{
+    Console.WriteLine(literal);
+}
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DexClass" icon="cube" href="/api/dex-class">
+    Properties and helpers for class definitions
+  </Card>
+  <Card title="DexMethod and DexField" icon="code" href="/api/dex-method-field">
+    Method, field, prototype, and annotation models
+  </Card>
+  <Card title="DexFileBuilder" icon="hammer" href="/api/dex-builder">
+    Fluent API for building DEX files from scratch
+  </Card>
+  <Card title="Reading and writing DEX files" icon="arrows-rotate" href="/dex/reading-writing">
+    Practical guide with more I/O examples
+  </Card>
+</CardGroup>

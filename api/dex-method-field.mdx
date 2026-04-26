@@ -1,0 +1,293 @@
+---
+title: "DexMethod, DexField, DexProto — Slothful DEX API"
+description: "Reference for DexMethod, DexField, DexProto, DexAnnotation, and DexEncodedValue — the core member models inside a DexClass definition."
+---
+
+`DexMethod` and `DexField` represent the individual members of a class. Both carry access flags and annotation lists. Methods additionally hold a `DexProto` describing their signature and an optional `DexCode` body. Fields optionally carry an initial value for static fields. This page documents all five types: `DexMethod`, `DexProto`, `DexField`, `DexAnnotation`, and `DexEncodedValue`.
+
+All types in this page are in the `DexLib.Models` namespace.
+
+---
+
+## DexMethod
+
+### Properties
+
+<ResponseField name="Name" type="string">
+  The unqualified method name. Constructor methods use the special names `<init>` (instance constructor) and `<clinit>` (static initializer).
+</ResponseField>
+
+<ResponseField name="Proto" type="DexProto">
+  The method's prototype: return type and parameter list. See [DexProto](#dexproto) below.
+</ResponseField>
+
+<ResponseField name="AccessFlags" type="AccessFlags">
+  Combined access and modifier flags. See the [AccessFlags](/api/dex-class#accessflags-enum) reference.
+</ResponseField>
+
+<ResponseField name="Code" type="DexCode?">
+  The method body. `null` for `abstract` and `native` methods. Contains the register layout, raw instruction words, and decoded instruction list.
+</ResponseField>
+
+<ResponseField name="Annotations" type="List&lt;DexAnnotation&gt;">
+  Method-level annotations.
+</ResponseField>
+
+<ResponseField name="ParameterAnnotations" type="List&lt;List&lt;DexAnnotation&gt;&gt;">
+  Annotations per parameter, indexed by parameter position. The outer list has one entry per parameter; each inner list holds that parameter's annotations (often empty).
+</ResponseField>
+
+### Boolean helpers
+
+| Property | Condition |
+|---|---|
+| `IsStatic` | `AccessFlags` has `Static` |
+| `IsAbstract` | `AccessFlags` has `Abstract` |
+| `IsNative` | `AccessFlags` has `Native` |
+| `IsPublic` | `AccessFlags` has `Public` |
+| `IsPrivate` | `AccessFlags` has `Private` |
+| `IsConstructor` | `AccessFlags` has `Constructor` |
+
+### Example
+
+```csharp
+DexClass? cls = dex.FindClass("com.example.MainActivity");
+DexMethod? onCreate = cls?.FindMethod("onCreate");
+
+if (onCreate is not null)
+{
+    Console.WriteLine(onCreate.Name);                 // onCreate
+    Console.WriteLine(onCreate.Proto.ToSignature());  // (Bundle) → void
+    Console.WriteLine(onCreate.IsPublic);             // True
+    Console.WriteLine(onCreate.Code is null);         // False (has a body)
+}
+```
+
+---
+
+## DexProto
+
+`DexProto` describes a method's signature: its return type and ordered parameter types.
+
+### Properties
+
+<ResponseField name="ShortyDescriptor" type="string">
+  Compact one-character-per-type representation, e.g. `"VIL"` for a method returning `void` and taking `int` and an object. Populated by the reader; may be empty on builder-constructed protos until serialized.
+</ResponseField>
+
+<ResponseField name="ReturnType" type="DexType">
+  The return type. Use `new DexType("V")` for `void`.
+</ResponseField>
+
+<ResponseField name="Parameters" type="List&lt;DexType&gt;">
+  Ordered list of parameter types. Empty for a no-argument method.
+</ResponseField>
+
+### Methods
+
+#### `ToSignature()`
+
+Builds a human-readable signature string.
+
+<ResponseField name="returns" type="string">
+  A string in the format `"(ParamType1, ParamType2) → ReturnType"` using dotted class names, e.g. `"(int, String) → void"`.
+</ResponseField>
+
+```csharp
+var proto = new DexProto
+{
+    ReturnType = new DexType("V"),
+    Parameters = new List<DexType>
+    {
+        new DexType("I"),
+        new DexType("Ljava/lang/String;"),
+    },
+};
+Console.WriteLine(proto.ToSignature()); // (int, String) → void
+```
+
+---
+
+## DexField
+
+### Properties
+
+<ResponseField name="Name" type="string">
+  The unqualified field name.
+</ResponseField>
+
+<ResponseField name="Type" type="DexType">
+  The field's type descriptor.
+</ResponseField>
+
+<ResponseField name="AccessFlags" type="AccessFlags">
+  Combined access and modifier flags.
+</ResponseField>
+
+<ResponseField name="InitialValue" type="DexEncodedValue?">
+  Initial value for static fields. `null` for instance fields or static fields that have no explicit initializer. See [DexEncodedValue](#dexencodedvalue) below.
+</ResponseField>
+
+<ResponseField name="Annotations" type="List&lt;DexAnnotation&gt;">
+  Field-level annotations.
+</ResponseField>
+
+### Boolean helpers
+
+| Property | Condition |
+|---|---|
+| `IsStatic` | `AccessFlags` has `Static` |
+| `IsPublic` | `AccessFlags` has `Public` |
+| `IsPrivate` | `AccessFlags` has `Private` |
+| `IsFinal` | `AccessFlags` has `Final` |
+
+### Example
+
+```csharp
+DexField? tagField = cls?.FindField("TAG");
+
+if (tagField is not null)
+{
+    Console.WriteLine(tagField.Name);               // TAG
+    Console.WriteLine(tagField.Type.Descriptor);    // Ljava/lang/String;
+    Console.WriteLine(tagField.IsStatic);           // True
+    Console.WriteLine(tagField.InitialValue);       // String:MainActivity
+}
+```
+
+---
+
+## DexAnnotation
+
+Represents a single annotation instance applied to a class, method, or field.
+
+### Properties
+
+<ResponseField name="Type" type="DexType">
+  The annotation type descriptor, e.g. `"Ljava/lang/Deprecated;"`.
+</ResponseField>
+
+<ResponseField name="Elements" type="List&lt;DexAnnotationElement&gt;">
+  The key-value pairs that make up the annotation body.
+
+  <Expandable title="DexAnnotationElement properties">
+    <ResponseField name="Name" type="string">
+      Element name as it appears in source, e.g. `"value"`.
+    </ResponseField>
+    <ResponseField name="Value" type="DexEncodedValue">
+      The element's encoded value.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```csharp
+var deprecated = new DexAnnotation
+{
+    Type = new DexType("Ljava/lang/Deprecated;"),
+};
+cls.Annotations.Add(deprecated);
+```
+
+---
+
+## DexEncodedValue
+
+`DexEncodedValue` represents a constant value that can appear in annotations or as the initial value of a static field. Use the static factory methods to construct values rather than setting properties directly.
+
+### Properties
+
+<ResponseField name="ValueType" type="EncodedValueType">
+  The kind of value. One of: `Byte`, `Short`, `Char`, `Int`, `Long`, `Float`, `Double`, `MethodType`, `MethodHandle`, `String`, `Type`, `Field`, `Method`, `Enum`, `Array`, `Annotation`, `Null`, `Boolean`.
+</ResponseField>
+
+<ResponseField name="Value" type="object?">
+  The actual value as a boxed .NET object. The concrete type matches the `ValueType` — e.g. `int` for `Int`, `string` for `String`, `bool` for `Boolean`, `DexType` for `Type`. `null` when `ValueType` is `Null`.
+</ResponseField>
+
+### Static factories
+
+| Factory | ValueType set | Argument |
+|---|---|---|
+| `Null()` | `Null` | — |
+| `FromInt(int v)` | `Int` | `int` |
+| `FromLong(long v)` | `Long` | `long` |
+| `FromFloat(float v)` | `Float` | `float` |
+| `FromDouble(double v)` | `Double` | `double` |
+| `FromString(string v)` | `String` | Non-null `string` |
+| `FromBool(bool v)` | `Boolean` | `bool` |
+| `FromType(DexType v)` | `Type` | Non-null `DexType` |
+
+```csharp
+// Static field with an initial string value
+var field = new DexField
+{
+    Name = "TAG",
+    Type = new DexType("Ljava/lang/String;"),
+    AccessFlags = AccessFlags.Public | AccessFlags.Static | AccessFlags.Final,
+    InitialValue = DexEncodedValue.FromString("MainActivity"),
+};
+
+// Annotation with a typed element
+var ann = new DexAnnotation { Type = new DexType("Lmy/Ann;") };
+ann.Elements.Add(new DexAnnotationElement
+{
+    Name = "priority",
+    Value = DexEncodedValue.FromInt(42),
+});
+```
+
+<Note>
+  `FromString` and `FromType` guard against null arguments and throw `ArgumentNullException` if null is passed.
+</Note>
+
+---
+
+## DexCode (overview)
+
+`DexCode` is the code body stored inside `DexMethod.Code`. You rarely construct it directly — use `DexCodeBuilder` from the builder API instead. The properties below are relevant when reading existing DEX files.
+
+<ResponseField name="RegistersSize" type="ushort">
+  Total number of registers used by the method.
+</ResponseField>
+
+<ResponseField name="InsSize" type="ushort">
+  Number of registers occupied by incoming arguments (includes `this` for instance methods).
+</ResponseField>
+
+<ResponseField name="OutsSize" type="ushort">
+  Maximum number of registers consumed by any outgoing method call.
+</ResponseField>
+
+<ResponseField name="Insns" type="ushort[]">
+  Raw Dalvik bytecode as an array of 16-bit code units.
+</ResponseField>
+
+<ResponseField name="Instructions" type="List&lt;DexInstruction&gt;">
+  Decoded instruction list populated by the reader. Each `DexInstruction` exposes an `Opcode`, its raw `Words`, and its `Offset` in code units from the start of the code item.
+</ResponseField>
+
+```csharp
+if (method.Code is DexCode code)
+{
+    Console.WriteLine($"Registers: {code.RegistersSize}");
+    foreach (DexInstruction insn in code.Instructions)
+        Console.WriteLine($"  [{insn.Offset:X4}] {insn.Opcode}");
+}
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="DexClass" icon="cube" href="/api/dex-class">
+    Class definition, field/method routing, AccessFlags
+  </Card>
+  <Card title="DexCodeBuilder" icon="terminal" href="/api/dex-code-builder">
+    Fluent builder for Dalvik bytecode method bodies
+  </Card>
+  <Card title="DexFileBuilder" icon="hammer" href="/api/dex-builder">
+    Fluent API for building complete DEX files
+  </Card>
+  <Card title="DEX bytecode guide" icon="book" href="/dex/bytecode">
+    Introduction to Dalvik opcodes and register model
+  </Card>
+</CardGroup>

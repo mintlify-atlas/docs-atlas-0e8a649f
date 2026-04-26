@@ -1,0 +1,173 @@
+---
+title: "Patching localized string resources in an ARSC file"
+description: "Enumerate string resources by configuration qualifier, filter to a specific locale, and update only that locale's values while leaving all others untouched."
+---
+
+Android resource tables store multiple copies of the same string — one per locale, screen density, orientation, or API level. Each copy lives in a separate configuration block identified by a qualifier string such as `"en"`, `"en-rUS"`, or `"fr-rFR"`. Slothful gives you full access to these qualifiers so you can read, filter, and patch strings for a specific locale without disturbing any other configuration. This guide shows the complete enumerate → filter → update → serialize workflow.
+
+## How configuration qualifiers work
+
+Every `ResourceTypeConfig` in the model has a `ResConfig` object. Calling `ResConfig.ToString()` produces a human-readable qualifier string that mirrors Android's resource folder naming conventions:
+
+| `ResConfig.ToString()` | Equivalent Android folder | Meaning |
+|---|---|---|
+| `(default)` | `values/` | No qualifier — used when no better match exists |
+| `en` | `values-en/` | English, any region |
+| `en-rUS` | `values-en-rUS/` | English, United States |
+| `fr-rFR` | `values-fr-rFR/` | French, France |
+| `land` | `values-land/` | Landscape orientation |
+| `sw600dp` | `values-sw600dp/` | Smallest width ≥ 600 dp |
+| `v21` | `values-v21/` | API level 21 and above |
+
+These qualifier strings are exactly what `EnumerateStrings` returns in the `configQualifier` field, and exactly what `SetStringValue` accepts in its optional `configQualifier` parameter.
+
+<Steps>
+  <Step title="Read the resource table">
+    Parse `resources.arsc` into a `ResourceTable` using `ArscReader`. See [Modifying APK strings](/guides/modifying-apk-strings) for the step that extracts the file from the APK first.
+
+    ```csharp
+    using ArscLib;
+
+    byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+    ResourceTable table = ArscReader.Read(arscBytes);
+    var editor = new ArscEditor(table);
+    ```
+  </Step>
+
+  <Step title="Enumerate all string resources">
+    `EnumerateStrings` yields a tuple for every non-null string entry across all packages and all configurations. Each tuple contains:
+
+    - `resourceId` — the 32-bit Android resource ID
+    - `keyName` — the resource name (e.g. `"app_name"`, `"button_submit"`)
+    - `configQualifier` — the qualifier string from `ResConfig.ToString()`
+    - `value` — the resolved string value, or `null` if the entry is not a string type
+
+    ```csharp
+    foreach (var (resourceId, keyName, configQualifier, value) in editor.EnumerateStrings())
+    {
+        Console.WriteLine($"0x{resourceId:X8}  [{configQualifier,-12}]  {keyName} = {value}");
+    }
+    ```
+
+    Example output:
+
+    ```text
+    0x7F040000  [(default)   ]  app_name = MyApp
+    0x7F040000  [en          ]  app_name = MyApp
+    0x7F040000  [fr-rFR      ]  app_name = MonApp
+    0x7F040001  [(default)   ]  button_submit = Submit
+    0x7F040001  [en-rUS      ]  button_submit = Submit
+    0x7F040001  [fr-rFR      ]  button_submit = Envoyer
+    ```
+  </Step>
+
+  <Step title="Filter by configuration qualifier">
+    Use a simple LINQ query or a loop to isolate strings for the locale you care about. Qualifier strings are exact matches — `"en"` and `"en-rUS"` are distinct qualifiers.
+
+    ```csharp
+    // Collect all English (any region) strings
+    var englishStrings = editor.EnumerateStrings()
+        .Where(s => s.configQualifier == "en")
+        .ToList();
+
+    Console.WriteLine($"Found {englishStrings.Count} English string(s):");
+    foreach (var (resourceId, keyName, configQualifier, value) in englishStrings)
+    {
+        Console.WriteLine($"  {keyName} = {value}");
+    }
+    ```
+
+    <Tip>
+    To find strings that have no locale qualifier at all — the ones Android uses when no better match exists — filter for `configQualifier == "(default)"`.
+    </Tip>
+  </Step>
+
+  <Step title="Update the string value for a specific locale">
+    Pass the `configQualifier` parameter to `SetStringValue` so only the matching configuration is updated. Without it, every configuration for that resource ID is updated, which would overwrite all locales at once.
+
+    ```csharp
+    // Find the resource ID for "button_submit"
+    var target = editor.EnumerateStrings()
+        .FirstOrDefault(s => s.keyName == "button_submit" && s.configQualifier == "en-rUS");
+
+    if (target != default)
+    {
+        int updated = editor.SetStringValue(
+            resourceId: target.resourceId,
+            newValue: "Send",
+            configQualifier: "en-rUS"
+        );
+
+        Console.WriteLine($"Updated {updated} entry(s) for en-rUS.");
+    }
+    ```
+
+    The method returns the number of entries actually changed — useful for verifying that exactly one configuration was touched.
+  </Step>
+
+  <Step title="Serialize and save">
+    Write the modified table back to bytes with `ArscWriter.Write` and save or re-package the file.
+
+    ```csharp
+    byte[] patched = ArscWriter.Write(table);
+    File.WriteAllBytes("resources.arsc", patched);
+    ```
+  </Step>
+</Steps>
+
+## Complete example: list all English strings and replace one
+
+The following self-contained example reads a `resources.arsc` file, prints every English string, and replaces the `button_submit` entry for `en-rUS`.
+
+```csharp
+using ArscLib;
+
+// 1. Load
+byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(arscBytes);
+var editor = new ArscEditor(table);
+
+// 2. Print all English strings
+Console.WriteLine("=== English strings ===");
+foreach (var (resourceId, keyName, configQualifier, value) in editor.EnumerateStrings())
+{
+    if (configQualifier.StartsWith("en", StringComparison.Ordinal))
+        Console.WriteLine($"  [{configQualifier}] {keyName} = {value}");
+}
+
+// 3. Find the target entry
+var entry = editor.EnumerateStrings()
+    .FirstOrDefault(s => s.keyName == "button_submit" && s.configQualifier == "en-rUS");
+
+if (entry == default)
+{
+    Console.WriteLine("button_submit not found for en-rUS.");
+    return;
+}
+
+// 4. Update only the en-rUS configuration
+int count = editor.SetStringValue(entry.resourceId, "Send", configQualifier: "en-rUS");
+Console.WriteLine($"Updated {count} entry(s): button_submit [en-rUS] = \"Send\"");
+
+// 5. Serialize
+byte[] patched = ArscWriter.Write(table);
+File.WriteAllBytes("resources_patched.arsc", patched);
+Console.WriteLine("Saved resources_patched.arsc");
+```
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Modifying APK strings" icon="pen-to-square" href="/guides/modifying-apk-strings">
+    End-to-end guide for extracting, patching, and re-packaging resources.arsc
+  </Card>
+  <Card title="ResConfig API reference" icon="book" href="/api/res-config">
+    Full field list and qualifier string format for ResConfig
+  </Card>
+  <Card title="ARSC editor API" icon="wrench" href="/arsc/editor">
+    Complete reference for ArscEditor methods
+  </Card>
+  <Card title="Resource model" icon="table" href="/arsc/resource-model">
+    ResourceTable, ResourcePackage, ResourceType, and ResourceTypeConfig
+  </Card>
+</CardGroup>

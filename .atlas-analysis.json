@@ -1,0 +1,122 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Slothful",
+  "projectDescription": "A C# library for reading, modifying, and writing Android APK binary formats including DEX bytecode and ARSC resource tables.",
+  "theme": "luma",
+  "primaryColor": "#3B82F6",
+  "lightColor": "#EFF6FF",
+  "darkColor": "#1E3A5F",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "DEX Files",
+            "pages": [
+              "dex/overview",
+              "dex/reading-writing",
+              "dex/classes-methods-fields",
+              "dex/bytecode",
+              "dex/builder"
+            ]
+          },
+          {
+            "group": "ARSC Resource Tables",
+            "pages": [
+              "arsc/overview",
+              "arsc/reading-writing",
+              "arsc/editor",
+              "arsc/resource-model"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/modifying-apk-strings",
+              "guides/renaming-classes",
+              "guides/localization"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "DEX API",
+            "pages": [
+              "api/dex-file",
+              "api/dex-class",
+              "api/dex-method-field",
+              "api/dex-builder",
+              "api/dex-code-builder"
+            ]
+          },
+          {
+            "group": "ARSC API",
+            "pages": [
+              "api/arsc-reader-writer",
+              "api/arsc-editor",
+              "api/resource-table",
+              "api/res-config"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Read and write Android DEX (Dalvik Executable) files with full class/method/field model",
+    "Fluent DexFileBuilder API for constructing DEX files from scratch",
+    "Read and write Android ARSC (compiled resource table) binary format",
+    "High-level ArscEditor for searching, replacing, and enumerating string resources",
+    "Support for all resource configuration qualifiers (language, region, density, orientation, etc.)",
+    "Round-trip fidelity — preserves unknown config bytes and data unchanged",
+    "Dalvik bytecode instruction decoder with try/catch block support",
+    "Annotation support for classes, methods, and fields"
+  ],
+  "publicApiSurface": [
+    "DexFile.ReadFrom(string path)",
+    "DexFile.ReadFrom(Stream stream)",
+    "DexFile.ReadFrom(byte[] bytes)",
+    "DexFile.WriteTo(string path)",
+    "DexFile.WriteTo(Stream stream)",
+    "DexFile.ToBytes()",
+    "DexFile.Create(string version)",
+    "DexFile.FindClass(string name)",
+    "DexFile.FindMethods(string methodName)",
+    "DexFile.FindFields(string fieldName)",
+    "DexFile.AddClass(string descriptor, AccessFlags flags, string? superClass)",
+    "DexFile.RemoveClass(string descriptor)",
+    "DexFile.RenameClass(string oldDescriptor, string newDescriptor)",
+    "DexFile.AllStringLiterals()",
+    "DexFileBuilder.Create(string version)",
+    "DexFileBuilder.DefineClass(string descriptor, AccessFlags flags)",
+    "DexClassBuilder.DefineMethod(string name, AccessFlags flags)",
+    "DexClassBuilder.DefineField(string name, string typeDescriptor, AccessFlags flags)",
+    "DexCodeBuilder.ReturnVoid()",
+    "DexCodeBuilder.Const4(byte dest, int value)",
+    "DexCodeBuilder.InvokeVirtual()",
+    "ArscReader.Read(byte[] data)",
+    "ArscReader.Read(Stream stream)",
+    "ArscWriter.Write(ResourceTable table)",
+    "ArscWriter.Write(ResourceTable table, Stream stream)",
+    "ArscEditor.FindStringsByValue(string searchValue, string? packageName)",
+    "ArscEditor.SetStringValue(uint resourceId, string newValue, string? configQualifier)",
+    "ArscEditor.GetStringValue(uint resourceId)",
+    "ArscEditor.ReplaceInGlobalPool(string oldValue, string newValue)",
+    "ArscEditor.EnumerateStrings(string? packageName)",
+    "ArscEditor.EnumerateType(string typeName, string? packageName)",
+    "ArscEditor.MakeResId(byte packageId, byte typeId, ushort entryId)",
+    "ArscEditor.SplitResId(uint resId)"
+  ]
+}

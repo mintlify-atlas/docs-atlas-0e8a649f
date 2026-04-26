@@ -1,0 +1,161 @@
+---
+title: "Dalvik bytecode: DexCode, instructions, and try blocks"
+description: "Explore method bodies through DexCode's register layout, raw Insns array, decoded Instructions list, TryBlocks, and the Opcode and DexInstruction types."
+---
+
+Every non-abstract, non-native method in a DEX file has a `DexCode` object attached to its `Code` property. `DexCode` exposes both the raw binary instruction words and a decoded list of `DexInstruction` values that Slothful builds during parsing. This page explains the model, when to use each representation, and how exception handling blocks fit in.
+
+## The DexCode model
+
+`DexCode` maps directly to the DEX `code_item` structure from the AOSP specification.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `RegistersSize` | `ushort` | Total number of virtual registers used by this method |
+| `InsSize` | `ushort` | Number of those registers that hold incoming arguments |
+| `OutsSize` | `ushort` | Minimum number of registers required for outgoing calls |
+| `Insns` | `ushort[]` | Raw bytecode as 16-bit code units |
+| `Instructions` | `List<DexInstruction>` | Decoded instruction list built from `Insns` |
+| `TryBlocks` | `List<DexTryBlock>` | Exception handling regions |
+| `DebugInfo` | `byte[]` | Raw debug info bytes, preserved verbatim |
+| `DebugInfoOff` | `uint` | File offset of the debug info (0 if none) |
+
+```csharp
+DexClass? cls = dex.FindClass("Lcom/example/App;");
+DexMethod? method = cls?.FindMethod("onCreate");
+
+if (method?.Code is DexCode code)
+{
+    Console.WriteLine($"Registers : {code.RegistersSize}");
+    Console.WriteLine($"Ins       : {code.InsSize}");
+    Console.WriteLine($"Outs      : {code.OutsSize}");
+    Console.WriteLine($"Code units: {code.Insns.Length}");
+    Console.WriteLine($"Try blocks: {code.TryBlocks.Count}");
+}
+```
+
+## Raw Insns vs decoded Instructions
+
+`Insns` is a `ushort[]` that stores the raw 16-bit code units exactly as they appear in the binary. `Instructions` is a `List<DexInstruction>` that Slothful populates during reading and building by walking `Insns` and grouping code units into logical instructions.
+
+- Use `Instructions` for **reading** — it gives you the opcode and word boundaries without manual bit-slicing.
+- Use `Insns` for **writing** — the serializer writes `Insns` directly to the output stream.
+- When you build code with `DexCodeBuilder`, both are populated automatically.
+
+<Warning>
+If you modify `Insns` directly (for example, by patching specific words), `Instructions` will be stale. Re-read the file or rebuild the `DexCode` object to resynchronize them. For new code generation, prefer `DexCodeBuilder` to keep both representations in sync.
+</Warning>
+
+## DexInstruction
+
+Each element of `Instructions` is a `DexInstruction`:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `Opcode` | `Opcode` | The decoded Dalvik opcode |
+| `Words` | `ushort[]` | All code units belonging to this instruction (1–5 words) |
+| `Offset` | `uint` | Code-unit offset from the start of the code item |
+
+```csharp
+foreach (DexInstruction insn in code.Instructions)
+{
+    Console.WriteLine($"[{insn.Offset:X4}] {insn.Opcode}");
+}
+```
+
+## Key opcodes
+
+The `Opcode` enum covers the full Dalvik instruction set. The table below describes the opcodes most commonly needed for code generation and inspection.
+
+| Opcode | Hex | Description |
+|--------|-----|-------------|
+| `Nop` | `0x00` | No operation (also used as padding) |
+| `Move` | `0x01` | Move register to register (4-bit operands) |
+| `ReturnVoid` | `0x0E` | Return from a `void` method |
+| `Return` | `0x0F` | Return a 32-bit value from a register |
+| `Const4` | `0x12` | Load a 4-bit signed literal into a register |
+| `Const16` | `0x13` | Load a 16-bit signed literal into a register |
+| `Const` | `0x14` | Load a 32-bit literal into a register (3 code units) |
+| `MonitorEnter` | `0x1D` | Acquire the monitor on the object in a register |
+| `MonitorExit` | `0x1E` | Release the monitor on the object in a register |
+| `Goto` | `0x28` | Unconditional branch by a signed 8-bit offset |
+
+The full enum in `DexConstants.cs` includes arithmetic, field access, array, comparison, and invocation opcodes.
+
+## Reading instructions
+
+```csharp
+// Print all opcodes in a method body
+DexMethod? m = dex.FindClass("Lcom/example/Util;")?.FindMethod("compute");
+
+if (m?.Code is DexCode code)
+{
+    foreach (DexInstruction insn in code.Instructions)
+        Console.WriteLine($"  {insn.Offset:X4}: {insn.Opcode}");
+}
+```
+
+## Exception handling: TryBlocks and DexCatchHandler
+
+Exception handling in DEX bytecode is expressed as a list of `DexTryBlock` entries on `DexCode.TryBlocks`.
+
+### DexTryBlock
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `StartAddr` | `uint` | Code-unit offset where the try region begins |
+| `InsnCount` | `ushort` | Number of code units covered by this try region |
+| `Handlers` | `List<DexCatchHandler>` | Typed catch handlers |
+| `CatchAllAddr` | `uint?` | Handler address for a catch-all clause (`null` if none) |
+
+### DexCatchHandler
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `ExceptionType` | `DexType` | The exception class this handler catches |
+| `HandlerAddr` | `uint` | Code-unit offset of the handler entry point |
+
+```csharp
+foreach (DexTryBlock tryBlock in code.TryBlocks)
+{
+    Console.WriteLine(
+        $"try [{tryBlock.StartAddr:X4}..{tryBlock.StartAddr + tryBlock.InsnCount:X4})");
+
+    foreach (DexCatchHandler handler in tryBlock.Handlers)
+        Console.WriteLine($"  catch {handler.ExceptionType.ClassName} -> {handler.HandlerAddr:X4}");
+
+    if (tryBlock.CatchAllAddr.HasValue)
+        Console.WriteLine($"  catch-all -> {tryBlock.CatchAllAddr.Value:X4}");
+}
+```
+
+## Direct bytecode patching (advanced)
+
+For targeted patches you can overwrite words in `Insns` directly. Identify the instruction by offset from `Instructions`, then write the replacement word or words.
+
+```csharp
+// Replace the first instruction with a nop
+if (code.Insns.Length > 0)
+    code.Insns[0] = (ushort)Opcode.Nop;
+```
+
+<Warning>
+Patching `Insns` directly bypasses all validation. An incorrectly encoded instruction will produce a DEX file that fails verification on device. Always verify the patched file with `dexdump -d` before deployment. For generating new code bodies, use `DexCodeBuilder` instead.
+</Warning>
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="Builder" icon="hammer" href="/dex/builder">
+    Generate bytecode safely with DexCodeBuilder
+  </Card>
+  <Card title="Classes, methods, and fields" icon="list" href="/dex/classes-methods-fields">
+    Access DexCode through DexMethod.Code
+  </Card>
+  <Card title="DEX overview" icon="file-code" href="/dex/overview">
+    The full DexFile object model
+  </Card>
+  <Card title="API: DexCode builder" icon="code" href="/api/dex-code-builder">
+    DexCodeBuilder API reference
+  </Card>
+</CardGroup>

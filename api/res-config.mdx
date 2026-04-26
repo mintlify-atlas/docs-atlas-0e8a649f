@@ -1,0 +1,315 @@
+---
+title: "ResConfig and ResValue — Slothful ARSC API"
+description: "ResConfig models Android configuration qualifiers: language, region, density, orientation, API level. ResValue is the 8-byte typed payload for resource entries."
+---
+
+`ResConfig` and `ResValue` are the lowest-level model types in `ArscLib.Models`. A `ResConfig` describes the conditions under which a set of resource entries applies — language, screen orientation, density, SDK version, and more — and maps directly to the C `ResTable_config` struct from Android's `ResourceTypes.h`. A `ResValue` is the eight-byte typed data payload stored inside a `ResourceEntry`, encoding everything from string pool indexes to raw integers and floating-point numbers.
+
+---
+
+## ResConfig
+
+**Namespace:** `ArscLib.Models`
+
+Represents the full set of resource configuration qualifiers for one `ResTable_type` block. Each `ResourceTypeConfig` has exactly one `ResConfig`.
+
+<ResponseField name="Language" type="string">
+  Two-letter ISO-639-1 language code, e.g. `"en"`, `"fr"`, `"ja"`. Empty string when not specified.
+</ResponseField>
+
+<ResponseField name="Region" type="string">
+  Two-letter ISO-3166-1 region code, e.g. `"US"`, `"GB"`. Empty string when not specified. Only meaningful when `Language` is also set.
+</ResponseField>
+
+<ResponseField name="Orientation" type="Orientation">
+  Screen orientation. See the `Orientation` enum below.
+</ResponseField>
+
+<ResponseField name="Touchscreen" type="Touchscreen">
+  Touchscreen type. See the `Touchscreen` enum below.
+</ResponseField>
+
+<ResponseField name="Density" type="ushort">
+  Screen DPI. `0` means any density (the default bucket). Common values: `120` (ldpi), `160` (mdpi), `240` (hdpi), `320` (xhdpi), `480` (xxhdpi), `640` (xxxhdpi).
+</ResponseField>
+
+<ResponseField name="Keyboard" type="byte">
+  Keyboard type. Raw byte from the binary format.
+</ResponseField>
+
+<ResponseField name="Navigation" type="byte">
+  Navigation type. Raw byte from the binary format.
+</ResponseField>
+
+<ResponseField name="InputFlags" type="byte">
+  Packed input method and navigation hidden flags. Raw byte from the binary format.
+</ResponseField>
+
+<ResponseField name="SmallestScreenWidthDp" type="ushort">
+  The smallest screen width in dp (density-independent pixels), regardless of orientation. Corresponds to the `sw<N>dp` qualifier (API 13+). `0` means not set.
+</ResponseField>
+
+<ResponseField name="ScreenWidthDp" type="ushort">
+  Available screen width in dp. Corresponds to the `w<N>dp` qualifier. `0` means not set.
+</ResponseField>
+
+<ResponseField name="ScreenHeightDp" type="ushort">
+  Available screen height in dp. Corresponds to the `h<N>dp` qualifier. `0` means not set.
+</ResponseField>
+
+<ResponseField name="SdkVersion" type="ushort">
+  Minimum API level for this configuration, e.g. `21` for Lollipop. Corresponds to the `-v<N>` qualifier. `0` means no version restriction.
+</ResponseField>
+
+<ResponseField name="MinorVersion" type="ushort">
+  Reserved field. Always `0` in practice.
+</ResponseField>
+
+<ResponseField name="LayoutDir" type="LayoutDir">
+  Layout direction. See the `LayoutDir` enum below.
+</ResponseField>
+
+<ResponseField name="NightMode" type="NightMode">
+  UI night mode. See the `NightMode` enum below.
+</ResponseField>
+
+<ResponseField name="UiModeType" type="byte">
+  UI mode type byte. Raw byte encoding the `car`, `desk`, `television`, `appliance`, `watch`, and `vr` mode values from the Android framework.
+</ResponseField>
+
+<ResponseField name="Size" type="uint">
+  The size of the config block on disk in bytes as read from the binary format. Used by `ArscWriter` when `RawBytes` is set to write the correct size field.
+</ResponseField>
+
+<ResponseField name="RawBytes" type="byte[]?">
+  The original bytes of this config block as read from disk (excluding the leading 4-byte size field). When non-null, `ArscWriter` writes these bytes verbatim, preserving any config fields that Slothful does not model explicitly. Set to `null` when constructing a config from scratch.
+</ResponseField>
+
+### `ToString()`
+
+Returns a human-readable qualifier string matching Android resource directory naming conventions, such as `"en"`, `"en-rUS"`, `"land"`, `"sw600dp-v21"`. Returns `"(default)"` when no qualifiers are set. This is the same string used by `ArscEditor` for the `configQualifier` parameter.
+
+<ResponseField name="returns" type="string">
+  A qualifier string, e.g. `"en-rUS"`, `"land"`, `"sw600dp-v21"`, or `"(default)"`.
+</ResponseField>
+
+```csharp
+// Inspect all configurations for a specific resource
+foreach (var (type, cfg, idx, entry) in table.FindResource(0x7F040001))
+{
+    string qualifier = cfg.Config.ToString();
+    Console.WriteLine($"Config: {qualifier}");
+
+    // Filter for English configurations
+    if (cfg.Config.Language == "en")
+        Console.WriteLine("  -> English variant");
+
+    // Check for landscape-only configs
+    if (cfg.Config.Orientation == Orientation.Land)
+        Console.WriteLine("  -> Landscape only");
+
+    // Check minimum API level
+    if (cfg.Config.SdkVersion >= 21)
+        Console.WriteLine($"  -> Requires API {cfg.Config.SdkVersion}+");
+}
+```
+
+---
+
+## Orientation enum
+
+**Namespace:** `ArscLib.Models`
+
+| Value | Byte | Description |
+|-------|------|-------------|
+| `Any` | `0` | No orientation constraint (default). |
+| `Port` | `1` | Portrait orientation. |
+| `Land` | `2` | Landscape orientation. |
+| `Square` | `3` | Square screen (rare). |
+
+---
+
+## Touchscreen enum
+
+**Namespace:** `ArscLib.Models`
+
+| Value | Byte | Description |
+|-------|------|-------------|
+| `Any` | `0` | No touchscreen constraint (default). |
+| `NoTouch` | `1` | Device has no touchscreen. |
+| `Stylus` | `2` | Device has a stylus touchscreen. |
+| `Finger` | `3` | Device has a finger touchscreen. |
+
+---
+
+## NightMode enum
+
+**Namespace:** `ArscLib.Models`
+
+| Value | Byte | Description |
+|-------|------|-------------|
+| `Any` | `0` | No night mode constraint (default). |
+| `NotNight` | `1` | Normal (day) mode. |
+| `Night` | `2` | Night mode. |
+
+---
+
+## LayoutDir enum
+
+**Namespace:** `ArscLib.Models`
+
+| Value | Byte | Description |
+|-------|------|-------------|
+| `Any` | `0` | No layout direction constraint (default). |
+| `LTR` | `1` | Left-to-right layout. Qualifier string: `ldltr`. |
+| `RTL` | `2` | Right-to-left layout. Qualifier string: `ldrtl`. |
+
+---
+
+## ResValue
+
+**Namespace:** `ArscLib.Models`
+
+An eight-byte typed resource value as stored on disk. Every simple `ResourceEntry` has one `ResValue`; each `MapEntry` in a complex entry also contains one.
+
+<ResponseField name="Size" type="ushort">
+  Size of this structure on disk. Always `8` in a valid `.arsc` file.
+</ResponseField>
+
+<ResponseField name="Res0" type="byte">
+  Reserved field, always `0`.
+</ResponseField>
+
+<ResponseField name="DataType" type="ResValueType">
+  The data type enum that controls how `Data` should be interpreted. See `ResValueType` below.
+</ResponseField>
+
+<ResponseField name="Data" type="uint">
+  The raw 32-bit data payload. Meaning depends on `DataType`: a pool index for `String`, a resource ID for `Reference`, a bit pattern for `Float`, a color for `IntColorArgb8`, etc.
+</ResponseField>
+
+<ResponseField name="DataAsInt" type="int">
+  `Data` reinterpreted as a signed `int`. Useful when `DataType` is `IntDec` or `IntBoolean`.
+</ResponseField>
+
+<ResponseField name="DataAsFloat" type="float">
+  `Data` reinterpreted as a 32-bit IEEE 754 `float` using `BitConverter.Int32BitsToSingle`. Useful when `DataType` is `Float`.
+</ResponseField>
+
+```csharp
+// Inspect a resource entry's value
+if (entry.Value is ResValue v)
+{
+    switch (v.DataType)
+    {
+        case ResValueType.String:
+            string? s = table.GlobalStringPool.Get((int)v.Data);
+            Console.WriteLine($"String: {s}");
+            break;
+
+        case ResValueType.Reference:
+            Console.WriteLine($"Reference -> 0x{v.Data:X8}");
+            break;
+
+        case ResValueType.IntBoolean:
+            Console.WriteLine($"Boolean: {v.DataAsInt != 0}");
+            break;
+
+        case ResValueType.Float:
+            Console.WriteLine($"Float: {v.DataAsFloat}");
+            break;
+
+        case ResValueType.IntColorArgb8:
+            Console.WriteLine($"Color: #{v.Data:X8}");
+            break;
+
+        case ResValueType.IntDec:
+            Console.WriteLine($"Integer: {v.DataAsInt}");
+            break;
+
+        default:
+            Console.WriteLine($"{v.DataType}: 0x{v.Data:X8}");
+            break;
+    }
+}
+```
+
+---
+
+## ResValueType enum
+
+**Namespace:** `ArscLib.Models`
+
+| Value | Byte | Description |
+|-------|------|-------------|
+| `Null` | `0x00` | No value. |
+| `Reference` | `0x01` | Reference to another resource ID. |
+| `Attribute` | `0x02` | Reference to a theme attribute. |
+| `String` | `0x03` | Index into the package's global string pool. |
+| `Float` | `0x04` | IEEE 754 single-precision float. |
+| `Dimension` | `0x05` | Encoded dimension (value + unit). |
+| `Fraction` | `0x06` | Encoded fraction (value + type). |
+| `DynReference` | `0x07` | Dynamic reference to another resource (shared libraries). |
+| `DynAttribute` | `0x08` | Dynamic attribute reference (shared libraries). |
+| `IntDec` | `0x10` | Plain decimal integer. |
+| `IntHex` | `0x11` | Hexadecimal integer. |
+| `IntBoolean` | `0x12` | Boolean: `0` is false, any non-zero value is true. |
+| `IntColorArgb8` | `0x1c` | 32-bit ARGB color (#AARRGGBB). |
+| `IntColorRgb8` | `0x1d` | 24-bit RGB color (#00RRGGBB). |
+| `IntColorArgb4` | `0x1e` | 16-bit ARGB color (#ARGB). |
+| `IntColorRgb4` | `0x1f` | 12-bit RGB color (#0RGB). |
+
+<Note>
+`Dimension` and `Fraction` values store the numeric mantissa in the upper bits of `Data` and the unit/type code in the lower bits, following the Android `ResTable_value` encoding. Slothful does not decode or re-encode these — read `Data` directly if you need to parse them.
+</Note>
+
+---
+
+## Checking ResConfig qualifiers — example
+
+The following example prints a summary of every configuration for all string resources, highlighting locale and API version constraints.
+
+```csharp
+using ArscLib;
+using ArscLib.Models;
+
+byte[] arscBytes = File.ReadAllBytes("resources.arsc");
+ResourceTable table = ArscReader.Read(arscBytes);
+var editor = new ArscEditor(table);
+
+foreach (var (resId, key, qualifier, value) in editor.EnumerateStrings())
+{
+    // Access the full ResConfig via the ResourceTable model
+    foreach (var (_, cfg, _, entry) in table.FindResource(resId))
+    {
+        ResConfig c = cfg.Config;
+
+        string locale = string.IsNullOrEmpty(c.Language)
+            ? "(any locale)"
+            : string.IsNullOrEmpty(c.Region) ? c.Language : $"{c.Language}-r{c.Region}";
+
+        string apiReq = c.SdkVersion > 0 ? $" [API {c.SdkVersion}+]" : string.Empty;
+
+        Console.WriteLine($"0x{resId:X8}  {key}  {locale}{apiReq}  =  {value ?? "(non-string)"}");
+    }
+}
+```
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ResourceTable model" icon="table" href="/api/resource-table">
+    Package, type, config, and entry model classes.
+  </Card>
+  <Card title="ArscEditor" icon="pen-to-square" href="/api/arsc-editor">
+    High-level methods for searching and updating resources by config qualifier.
+  </Card>
+  <Card title="ArscReader and ArscWriter" icon="arrow-right-arrow-left" href="/api/arsc-reader-writer">
+    Parse and serialize resource tables.
+  </Card>
+  <Card title="Localization guide" icon="globe" href="/guides/localization">
+    Working with locale-specific configurations in practice.
+  </Card>
+</CardGroup>

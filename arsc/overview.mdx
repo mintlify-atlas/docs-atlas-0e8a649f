@@ -1,0 +1,86 @@
+---
+title: "ARSC Resource Tables: Format Overview and Key Types"
+description: "How resources.arsc is structured as nested binary chunks, how 32-bit resource IDs pack package, type, and entry, and how ArscLib types map to each chunk."
+---
+
+Every Android APK contains a file named `resources.arsc` — a compiled, binary resource table that maps symbolic resource names (like `R.string.app_name`) to their actual values across every configuration the app supports. Unlike the human-readable XML source files, `resources.arsc` is a compact chunk-based binary format designed for fast lookup on-device. Slothful exposes this file through the `ArscLib` namespace, giving you a strongly-typed C# object graph you can read, modify, and write back without writing a single byte by hand.
+
+## The chunk-based binary format
+
+The file is laid out as a sequence of nested chunks, each prefixed by a two-byte type identifier, a two-byte header size, and a four-byte total chunk size. The top-level structure follows this hierarchy:
+
+- **Table** (`0x0002`) — the root chunk; contains a package count followed by the global string pool and then each package chunk.
+- **StringPool** (`0x0001`) — a self-contained block of strings referenced by index. The global pool holds all resource *values*; each package has its own type pool (type names) and key pool (entry names).
+- **TablePackage** (`0x0200`) — one chunk per package, identified by a numeric ID and a UTF-16 name.
+  - **TableTypeSpec** (`0x0202`) — one chunk per type; stores per-entry spec flags indicating which configurations provide a value.
+  - **TableType** (`0x0201`) — one chunk per (type, configuration) pair; holds the actual `ResValue` entries for that configuration.
+
+`ChunkType` in `ArscLib.Models` enumerates every known chunk identifier.
+
+## Key types in `ArscLib`
+
+| Type | Namespace | Role |
+|---|---|---|
+| `ArscReader` | `ArscLib` | Parses a byte array or stream into a `ResourceTable` |
+| `ArscWriter` | `ArscLib` | Serializes a `ResourceTable` back to bytes or a stream |
+| `ArscEditor` | `ArscLib` | High-level helper for common edits: finding, reading, and replacing string values |
+| `ResourceTable` | `ArscLib.Models` | Root model; holds the global `StringPool` and a list of `ResourcePackage` objects |
+| `ResourcePackage` | `ArscLib.Models` | One package; holds type/key `StringPool`s and a list of `ResourceType` objects |
+| `ResourceType` | `ArscLib.Models` | One resource type (e.g. `"string"`, `"drawable"`); holds `SpecFlags` and a list of `ResourceTypeConfig` objects |
+| `ResourceTypeConfig` | `ArscLib.Models` | One (type, config) pair; holds a `ResConfig` qualifier and a list of nullable `ResourceEntry` slots |
+| `StringPool` | `ArscLib.Models` | Mutable list of strings with `Get`, `IndexOf`, and `Intern` helpers |
+| `ResConfig` | `ArscLib.Models` | Configuration qualifiers (language, region, density, orientation, …) |
+| `ResValue` | `ArscLib.Models` | An 8-byte typed value: `DataType` (`ResValueType`) plus a 32-bit `Data` payload |
+
+## How resource IDs work
+
+Android resource IDs are 32-bit unsigned integers packed as three fields:
+
+```
+ 31       24 23       16 15              0
+ ┌──────────┬──────────┬─────────────────┐
+ │ package  │  type    │     entry       │
+ │  8 bits  │  8 bits  │    16 bits      │
+ └──────────┴──────────┴─────────────────┘
+```
+
+- **Bits 31–24 (package ID)** — `0x7F` for application resources; `0x01` for the Android framework.
+- **Bits 23–16 (type ID)** — 1-based index into the package's type string pool. Type `1` is usually `"attr"`, type `2` is `"drawable"`, and so on — the exact mapping depends on the app.
+- **Bits 15–0 (entry ID)** — 0-based index into the entry list for that type.
+
+For example, `0x7F040002` decodes to package `0x7F`, type `0x04`, entry `0x0002`.
+
+### `ArscEditor.MakeResId` and `ArscEditor.SplitResId`
+
+`ArscEditor` exposes two static helpers for converting between the packed integer and its components:
+
+```csharp
+// Build a resource ID from its components
+uint resId = ArscEditor.MakeResId(packageId: 0x7F, typeId: 0x04, entryId: 0x0002);
+// resId == 0x7F040002
+
+// Decompose a resource ID back into its components
+var (packageId, typeId, entryId) = ArscEditor.SplitResId(resId);
+// packageId == 0x7F, typeId == 0x04, entryId == 0x0002
+```
+
+<Note>
+Type IDs are 1-based in the binary format. Entry IDs are 0-based. Both `MakeResId` and `SplitResId` use the raw values as stored in the binary — no adjustment is needed.
+</Note>
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Reading and writing ARSC files" icon="arrows-rotate" href="/arsc/reading-writing">
+    Load a `resources.arsc` byte array and serialize a modified table back to bytes
+  </Card>
+  <Card title="ArscEditor" icon="pen-to-square" href="/arsc/editor">
+    Find strings by value, update entries, and enumerate resources with the high-level editor
+  </Card>
+  <Card title="Resource model" icon="sitemap" href="/arsc/resource-model">
+    Explore the full object graph: packages, types, configs, entries, and values
+  </Card>
+  <Card title="API reference" icon="code" href="/api/arsc-reader-writer">
+    Complete API reference for `ArscReader`, `ArscWriter`, and related types
+  </Card>
+</CardGroup>

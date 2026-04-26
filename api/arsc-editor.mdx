@@ -1,0 +1,338 @@
+---
+title: "ArscEditor — Slothful ARSC API"
+description: "ArscEditor wraps a ResourceTable for common ARSC edits: find strings by value, update entries by resource ID, replace pool strings, and enumerate types."
+---
+
+`ArscEditor` sits on top of the `ResourceTable` model and provides focused, high-level operations for the most common `.arsc` modification tasks. Rather than navigating packages, types, and configs manually, you use `ArscEditor` to search by value, update entries, or enumerate resources with a single method call. All mutations operate directly on the `ResourceTable` you pass to the constructor — there is no internal copy.
+
+<Info>
+`ArscEditor` is in namespace `ArscLib`. You obtain a `ResourceTable` by calling `ArscReader.Read(...)` and pass it directly to the constructor.
+</Info>
+
+---
+
+## Constructor
+
+```csharp
+var editor = new ArscEditor(table);
+```
+
+<ParamField path="table" type="ResourceTable" required>
+  The parsed resource table to operate on. Must not be null — a null argument throws immediately.
+</ParamField>
+
+---
+
+## Properties
+
+<ResponseField name="Table" type="ResourceTable">
+  The underlying resource table passed to the constructor. Use this to access packages, string pools, and type data directly when the editor methods are not sufficient.
+</ResponseField>
+
+---
+
+## Methods
+
+### `FindStringsByValue`
+
+Returns the resource IDs of all string-type entries whose resolved value equals `searchValue`. Only entries with `ResValueType.String` are considered; references, integers, and other data types are skipped.
+
+```csharp
+IEnumerable<uint> FindStringsByValue(string searchValue, string? packageName = null)
+```
+
+<ParamField path="searchValue" type="string" required>
+  The exact string value to search for. Comparison is ordinal (case-sensitive, no culture rules).
+</ParamField>
+
+<ParamField path="packageName" type="string?">
+  If `null`, all packages in the table are searched. If provided, only the package whose `Name` exactly matches is searched. Useful when an `.arsc` file contains both the app package (`0x7F`) and the framework package (`0x01`).
+</ParamField>
+
+<ResponseField name="returns" type="IEnumerable&lt;uint&gt;">
+  A lazy sequence of 32-bit resource IDs. Each ID encodes the package, type, and entry index and can be passed to `SetStringValue` or `GetStringValue`.
+</ResponseField>
+
+```csharp
+var editor = new ArscEditor(table);
+
+foreach (uint resId in editor.FindStringsByValue("Submit", "com.example.app"))
+{
+    Console.WriteLine($"Found at 0x{resId:X8}");
+}
+```
+
+---
+
+### `GetStringValue`
+
+Returns the resolved string value for the first matching configuration of the given resource, or `null` if the resource does not exist or is not a string type.
+
+```csharp
+string? GetStringValue(uint resourceId)
+```
+
+<ParamField path="resourceId" type="uint" required>
+  The 32-bit Android resource ID (e.g. `0x7F040001`).
+</ParamField>
+
+<ResponseField name="returns" type="string?">
+  The string from the global string pool for the first configuration that contains a `ResValueType.String` entry, or `null` if none is found.
+</ResponseField>
+
+```csharp
+string? value = editor.GetStringValue(0x7F040001);
+Console.WriteLine(value ?? "(not found)");
+```
+
+---
+
+### `SetStringValue`
+
+Updates the string data index in matching resource entries so that they point to `newValue` in the global string pool. If `newValue` is not already in the pool, it is added automatically via `GlobalStringPool.Intern`. Returns the number of entries that were actually updated.
+
+```csharp
+int SetStringValue(uint resourceId, string newValue, string? configQualifier = null)
+```
+
+<ParamField path="resourceId" type="uint" required>
+  The 32-bit Android resource ID to update.
+</ParamField>
+
+<ParamField path="newValue" type="string" required>
+  The replacement string. Must not be null. Added to the global string pool if not already present.
+</ParamField>
+
+<ParamField path="configQualifier" type="string?">
+  When `null`, all configurations for this resource are updated. When provided (e.g. `"en"`, `"en-rUS"`, `"land"`, `"(default)"`), only the configuration whose `ResConfig.ToString()` matches exactly is updated. Use `EnumerateStrings` to discover qualifier strings.
+</ParamField>
+
+<ResponseField name="returns" type="int">
+  The number of entries updated. Returns `0` if the resource is not found, is not a string type, or the qualifier filter matched nothing.
+</ResponseField>
+
+```csharp
+// Update all configurations
+int updated = editor.SetStringValue(0x7F040001, "Continue");
+Console.WriteLine($"Updated {updated} configuration(s)");
+
+// Update only the English configuration
+editor.SetStringValue(0x7F040001, "Continue", "en");
+
+// Update only the default (no qualifier) configuration
+editor.SetStringValue(0x7F040001, "Continue", "(default)");
+```
+
+---
+
+### `ReplaceInGlobalPool`
+
+Replaces a string directly in the global string pool at the pool level. Because many resource entries may share a single pool index, this is the most efficient way to rename a string that appears once in the pool but is referenced by many resources. Returns the pool index that was modified.
+
+<Warning>
+This method modifies the pool string in-place. Every resource entry — across all types and all packages — that references this pool index will see the new value. If you need to update only specific resources, use `SetStringValue` instead.
+</Warning>
+
+```csharp
+int ReplaceInGlobalPool(string oldValue, string newValue)
+```
+
+<ParamField path="oldValue" type="string" required>
+  The exact string currently in the pool. Throws `KeyNotFoundException` if the string is not found.
+</ParamField>
+
+<ParamField path="newValue" type="string" required>
+  The replacement string. Must not be null.
+</ParamField>
+
+<ResponseField name="returns" type="int">
+  The zero-based index in the global string pool where the replacement was made.
+</ResponseField>
+
+```csharp
+try
+{
+    int idx = editor.ReplaceInGlobalPool("Hello, world!", "Hello, Slothful!");
+    Console.WriteLine($"Replaced string at pool index {idx}");
+}
+catch (KeyNotFoundException ex)
+{
+    Console.WriteLine($"String not found: {ex.Message}");
+}
+```
+
+---
+
+### `EnumerateStrings`
+
+Iterates all string-type resources across all packages and configurations, yielding a tuple for each entry. Null entries (NO_ENTRY slots) are skipped automatically.
+
+```csharp
+IEnumerable<(uint resourceId, string keyName, string configQualifier, string? value)>
+    EnumerateStrings(string? packageName = null)
+```
+
+<ParamField path="packageName" type="string?">
+  When `null`, all packages are iterated. When provided, only the named package is iterated.
+</ParamField>
+
+<ResponseField name="returns" type="IEnumerable&lt;(uint, string, string, string?)&gt;">
+  A lazy sequence of tuples. Each tuple contains:
+
+  <Expandable title="tuple fields">
+    <ResponseField name="resourceId" type="uint">
+      The 32-bit resource ID for this entry.
+    </ResponseField>
+    <ResponseField name="keyName" type="string">
+      The resource key name looked up from the package's `KeyStringPool` (e.g. `"app_name"`).
+    </ResponseField>
+    <ResponseField name="configQualifier" type="string">
+      The qualifier string from `ResConfig.ToString()` (e.g. `"en"`, `"land"`, `"(default)"`).
+    </ResponseField>
+    <ResponseField name="value" type="string?">
+      The resolved string value, or `null` if the entry's data type is not `ResValueType.String`.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```csharp
+foreach (var (resId, key, qualifier, value) in editor.EnumerateStrings("com.example.app"))
+{
+    Console.WriteLine($"0x{resId:X8}  [{qualifier}]  {key} = {value ?? "(non-string)"}");
+}
+```
+
+---
+
+### `EnumerateType`
+
+Iterates all resource entries for a given type name across all packages and configurations, yielding a tuple for each non-null entry.
+
+```csharp
+IEnumerable<(uint resourceId, string keyName, ResourceTypeConfig config, ResourceEntry entry)>
+    EnumerateType(string typeName, string? packageName = null)
+```
+
+<ParamField path="typeName" type="string" required>
+  The type name to enumerate, e.g. `"string"`, `"layout"`, `"drawable"`, `"color"`. Must not be null or whitespace.
+</ParamField>
+
+<ParamField path="packageName" type="string?">
+  When `null`, all packages are iterated. When provided, only the named package is iterated.
+</ParamField>
+
+<ResponseField name="returns" type="IEnumerable&lt;(uint, string, ResourceTypeConfig, ResourceEntry)&gt;">
+  A lazy sequence of tuples. Each tuple contains:
+
+  <Expandable title="tuple fields">
+    <ResponseField name="resourceId" type="uint">
+      The 32-bit resource ID.
+    </ResponseField>
+    <ResponseField name="keyName" type="string">
+      The resource key name from the package's `KeyStringPool`.
+    </ResponseField>
+    <ResponseField name="config" type="ResourceTypeConfig">
+      The full configuration block, including `Config` (`ResConfig`) and the `Entries` list.
+    </ResponseField>
+    <ResponseField name="entry" type="ResourceEntry">
+      The resource entry, which may be simple (has `Value`) or complex (has `MapEntries`).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```csharp
+// List all drawable resources
+foreach (var (resId, key, cfg, entry) in editor.EnumerateType("drawable"))
+{
+    Console.WriteLine($"0x{resId:X8}  [{cfg.Config}]  {key}  IsComplex={entry.IsComplex}");
+}
+```
+
+---
+
+## Static methods
+
+### `MakeResId`
+
+Constructs a 32-bit Android resource ID from its three components. The format is `0xPPTTEEEE` where `PP` is the package byte, `TT` is the type byte, and `EEEE` is the entry index.
+
+```csharp
+static uint MakeResId(byte packageId, byte typeId, ushort entryId)
+```
+
+<ParamField path="packageId" type="byte" required>
+  Package identifier byte (e.g. `0x7F` for application packages, `0x01` for the Android framework).
+</ParamField>
+
+<ParamField path="typeId" type="byte" required>
+  1-based type identifier byte.
+</ParamField>
+
+<ParamField path="entryId" type="ushort" required>
+  Zero-based entry index within the type.
+</ParamField>
+
+<ResponseField name="returns" type="uint">
+  The composed 32-bit resource ID.
+</ResponseField>
+
+```csharp
+uint resId = ArscEditor.MakeResId(0x7F, 0x04, 0x0001);
+// resId == 0x7F040001
+```
+
+---
+
+### `SplitResId`
+
+Deconstructs a 32-bit resource ID into its package, type, and entry components.
+
+```csharp
+static (byte packageId, byte typeId, ushort entryId) SplitResId(uint resId)
+```
+
+<ParamField path="resId" type="uint" required>
+  The 32-bit Android resource ID to split.
+</ParamField>
+
+<ResponseField name="returns" type="(byte, byte, ushort)">
+  A value tuple containing:
+
+  <Expandable title="tuple fields">
+    <ResponseField name="packageId" type="byte">
+      The package byte (bits 31–24).
+    </ResponseField>
+    <ResponseField name="typeId" type="byte">
+      The type byte (bits 23–16).
+    </ResponseField>
+    <ResponseField name="entryId" type="ushort">
+      The entry index (bits 15–0).
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+```csharp
+var (pkg, type, entry) = ArscEditor.SplitResId(0x7F040001);
+// pkg   == 0x7F
+// type  == 0x04
+// entry == 0x0001
+```
+
+---
+
+## Related pages
+
+<CardGroup cols={2}>
+  <Card title="ArscReader and ArscWriter" icon="arrow-right-arrow-left" href="/api/arsc-reader-writer">
+    Read and write resource tables from streams and byte arrays.
+  </Card>
+  <Card title="ResourceTable model" icon="table" href="/api/resource-table">
+    Package, type, config, and entry model classes.
+  </Card>
+  <Card title="Modifying APK strings guide" icon="book-open" href="/guides/modifying-apk-strings">
+    End-to-end walkthrough for editing app strings in an APK.
+  </Card>
+  <Card title="Localization guide" icon="globe" href="/guides/localization">
+    Adding and updating per-locale string resources.
+  </Card>
+</CardGroup>
